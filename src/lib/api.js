@@ -443,6 +443,13 @@ export async function saveSettings(patch) {
     .from("settings")
     .update(patch)
     .eq("id", 1);
+  // banco ainda sem as colunas de pedido mínimo (SQL não rodado): salva o resto
+  if (error && /pedido_minimo/i.test(error.message || "")) {
+    const { pedido_minimo, pedido_minimo_modo, ...resto } = patch;
+    const r = await supabase.from("settings").update(resto).eq("id", 1);
+    if (r.error) throw r.error;
+    return;
+  }
   if (error) throw error;
 }
 
@@ -676,3 +683,108 @@ export function totalLanchesPedidos(orders) {
   }
   return n;
 }
+
+/* ---------- PEDIDO MÍNIMO ----------------------------------------------- */
+// Retorna quanto falta para atingir o pedido mínimo (0 = liberado).
+// modo "entrega": só vale quando o cliente escolhe receber no endereço.
+export function valorMinimoAplicavel(settings, entregaModo) {
+  const min = Number(settings?.pedido_minimo) || 0;
+  if (min <= 0) return 0;
+  if (settings?.pedido_minimo_modo === "entrega" && entregaModo !== "endereco") return 0;
+  return min;
+}
+export function faltaParaMinimo(settings, total, entregaModo) {
+  const min = valorMinimoAplicavel(settings, entregaModo);
+  return Math.max(0, Math.round((min - (Number(total) || 0)) * 100) / 100);
+}
+
+/* ---------- ANÚNCIOS (parceiros/patrocinadores) -------------------------- */
+export async function listAnuncios() {
+  const { data, error } = await supabase
+    .from("anuncios")
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return data;
+}
+
+/* Anúncios ativos de uma posição: "acompanhamento" ou "cardapio" */
+export async function listAnunciosAtivos(posicao) {
+  const coluna = posicao === "cardapio" ? "no_cardapio" : "no_acompanhamento";
+  const { data, error } = await supabase
+    .from("anuncios")
+    .select("*")
+    .eq("ativo", true)
+    .eq(coluna, true);
+  if (error) throw error;
+  return data || [];
+}
+
+export async function saveAnuncio(a) {
+  const payload = {
+    titulo: (a.titulo || "").trim(),
+    texto: (a.texto || "").trim(),
+    imagem_url: a.imagem_url || null,
+    botao_texto: (a.botao_texto || "").trim() || "Clique aqui e saiba mais",
+    anunciante: (a.anunciante || "").trim(),
+    destino: a.destino === "site" ? "site" : "whatsapp",
+    whatsapp: (a.whatsapp || "").trim(),
+    mensagem: (a.mensagem || "").trim(),
+    url: (a.url || "").trim(),
+    no_acompanhamento: !!a.no_acompanhamento,
+    no_cardapio: !!a.no_cardapio,
+    ativo: a.ativo !== false,
+  };
+  const gravar = (dados) => a.id
+    ? supabase.from("anuncios").update(dados).eq("id", a.id)
+    : supabase.from("anuncios").insert(dados);
+  let { error } = await gravar(payload);
+  // banco ainda sem a coluna "anunciante" (SQL não rodado): salva o resto
+  if (error && /anunciante/i.test(error.message || "")) {
+    const { anunciante, ...semAnunciante } = payload;
+    ({ error } = await gravar(semAnunciante));
+  }
+  if (error) throw error;
+}
+
+export async function setAnuncioCampos(id, campos) {
+  const { error } = await supabase.from("anuncios").update(campos).eq("id", id);
+  if (error) throw error;
+}
+
+export async function deleteAnuncio(id) {
+  const { error } = await supabase.from("anuncios").delete().eq("id", id);
+  if (error) throw error;
+}
+
+export async function uploadImagemAnuncio(file) {
+  const blob = await processarImagemLarga(file, 1000, 0.82);
+  const nome = `anuncio-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+  const { error } = await supabase.storage
+    .from("logos")
+    .upload(nome, blob, { contentType: "image/jpeg", upsert: false });
+  if (error) throw error;
+  const { data } = supabase.storage.from("logos").getPublicUrl(nome);
+  return data.publicUrl;
+}
+
+/* Conta visualização/clique. Silencioso: nunca atrapalha o cliente. */
+export function registrarAnuncio(id, tipo) {
+  try {
+    supabase.rpc("anuncio_registrar", { p_id: id, p_tipo: tipo }).then(() => {}, () => {});
+  } catch (_) {}
+}
+
+/* Monta o link de destino do anúncio */
+export function linkAnuncio(a) {
+  if (a.destino === "site") {
+    const u = (a.url || "").trim();
+    if (!u) return "";
+    return /^https?:\/\//i.test(u) ? u : `https://${u}`;
+  }
+  if (!(a.whatsapp || "").trim()) return "";
+  const tel = normalizarTelefoneWhats(a.whatsapp);
+  const msg = (a.mensagem || "").trim();
+  return `https://wa.me/${tel}` + (msg ? `?text=${encodeURIComponent(msg)}` : "");
+}
+

@@ -4,6 +4,7 @@ import { Check, Clock, Flame, Package, ArrowLeft, Wallet, Copy, MapPin, RefreshC
 import { supabase } from "../lib/supabase";
 import { getOrder, brl, informarPagamento, getSettings } from "../lib/api";
 import { Brand, Spinner, CenterMessage } from "./ui";
+import AnuncioSlot from "./Anuncio";
 
 const PAGAMENTO_LABEL = {
   pix: "PIX", dinheiro: "Dinheiro", credito: "Cartão de Crédito", debito: "Cartão de Débito",
@@ -192,6 +193,9 @@ export default function PedidoPage() {
         {order.status !== "pendente" && order.status !== "recusado" && (
           <PagamentoBox order={order} settings={settings} onInformar={() => setOrder((o) => ({ ...o, pagamento_status: "informado" }))} />
         )}
+
+        {/* Espaço de parceiro (enquanto o cliente acompanha o pedido) */}
+        <AnuncioSlot posicao="acompanhamento" loja={settings?.marca || ""} className="mt-8" />
       </main>
     </Shell>
   );

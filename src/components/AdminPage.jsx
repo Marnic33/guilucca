@@ -6,6 +6,7 @@ import {
   ListChecks, X, Printer, ShoppingBag, LogOut, Settings, Copy, Palette,
   Archive, History, ChevronDown, ChevronUp, ChevronRight, Calendar, Wallet,
   Image as ImageIcon, Upload, Bell, MapPin, Clock, MessageCircle, CheckCheck,
+  Megaphone, Eye, MousePointerClick, Pencil, Power, ExternalLink as ExternalLinkIcon,
 } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import {
@@ -20,8 +21,10 @@ import {
   listCategorias, addCategoria, deleteCategoria, reordenarCategorias, entregarPedidoCompleto,
   listUnidades, addUnidade, deleteUnidade,
   calcShoppingList, calcBurgerCounts, totalLanchesPedidos, brl,
+  listAnuncios, saveAnuncio, setAnuncioCampos, deleteAnuncio, uploadImagemAnuncio, linkAnuncio,
 } from "../lib/api";
 import { Brand, Spinner, StatusBadge } from "./ui";
+import { AnuncioCard } from "./Anuncio";
 
 const SESSION_KEY = "burgerflow_admin_ok";
 
@@ -37,14 +40,15 @@ export default function AdminPage() {
 
   const reload = useCallback(async () => {
     try {
-      const [ingredients, burgers, orders, config, settings, lotes, unidades, categorias] = await Promise.all([
+      const [ingredients, burgers, orders, config, settings, lotes, unidades, categorias, anuncios] = await Promise.all([
         listIngredients(), listBurgers(), listOrders(), getBatchConfig(),
         getSettings().catch(() => null),
         listLotes().catch(() => []),
         listUnidades().catch(() => []),
         listCategorias().catch(() => []),
+        listAnuncios().catch(() => null), // null = tabela ainda não criada
       ]);
-      setData({ ingredients, burgers, orders, config, settings, lotes, unidades, categorias });
+      setData({ ingredients, burgers, orders, config, settings, lotes, unidades, categorias, anuncios });
       setErro("");
     } catch (e) {
       setErro(
@@ -102,6 +106,7 @@ export default function AdminPage() {
     { id: "cadastro", label: "Ficha Técnica", icon: <ClipboardList size={18} /> },
     { id: "historico", label: "Histórico", icon: <History size={18} /> },
     { id: "aparencia", label: "Aparência", icon: <Palette size={18} /> },
+    { id: "anuncios", label: "Anúncios", icon: <Megaphone size={18} /> },
   ];
 
   return (
@@ -148,6 +153,7 @@ export default function AdminPage() {
         {tab === "cadastro" && <Cadastro data={data} reload={reload} />}
         {tab === "historico" && <Historico data={data} reload={reload} />}
         {tab === "aparencia" && <Aparencia data={data} reload={reload} />}
+        {tab === "anuncios" && <Anuncios data={data} reload={reload} />}
       </div>
     </div>
   );
@@ -1584,6 +1590,8 @@ function Aparencia({ data, reload }) {
   const [entRetirada, setEntRetirada] = useState(s.entrega_retirada !== false);
   const [entEndereco, setEntEndereco] = useState(!!s.entrega_endereco);
   const [entUnidade, setEntUnidade] = useState(!!s.entrega_unidade);
+  const [pedidoMinimo, setPedidoMinimo] = useState(Number(s.pedido_minimo) > 0 ? String(s.pedido_minimo).replace(".", ",") : "");
+  const [pedidoMinimoModo, setPedidoMinimoModo] = useState(s.pedido_minimo_modo === "entrega" ? "entrega" : "todos");
   const [novaUnidade, setNovaUnidade] = useState("");
   const [horariosRetirada, setHorariosRetirada] = useState(s.horarios_retirada || []);
   const [novoHorario, setNovoHorario] = useState("");
@@ -1650,6 +1658,8 @@ function Aparencia({ data, reload }) {
         entrega_retirada: entRetirada,
         entrega_endereco: entEndereco,
         entrega_unidade: entUnidade,
+        pedido_minimo: Math.max(0, Number(String(pedidoMinimo).replace(/\./g, "").replace(",", ".")) || 0),
+        pedido_minimo_modo: pedidoMinimoModo,
         horarios_retirada: horariosRetirada,
         datas_disponiveis: datasDisponiveis,
       });
@@ -1894,6 +1904,29 @@ function Aparencia({ data, reload }) {
         <ToggleRow titulo="Retirada no local" sub="Cliente retira no ponto de venda (evento, local fixo)." on={entRetirada} onToggle={() => setEntRetirada((v) => !v)} />
         <ToggleRow titulo="Endereço de entrega" sub="Cliente informa rua, bairro, CEP e complemento." on={entEndereco} onToggle={() => setEntEndereco((v) => !v)} />
         <ToggleRow titulo="Escolher unidade / fábrica" sub="Cliente seleciona de uma lista e informa o setor/sala." on={entUnidade} onToggle={() => setEntUnidade((v) => !v)} />
+
+        {/* Pedido mínimo */}
+        <div className="border-t border-graph pt-4 space-y-3">
+          <div>
+            <p className="font-bold">Pedido mínimo</p>
+            <p className="text-xs text-mut">O cliente só consegue finalizar quando o total chegar a esse valor. Deixe vazio para não ter mínimo.</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-mut font-bold">R$</span>
+            <input inputMode="decimal" value={pedidoMinimo} onChange={(e) => setPedidoMinimo(e.target.value.replace(/[^0-9.,]/g, ""))}
+              placeholder="Ex: 100,00"
+              className="w-40 bg-ink rounded-xl px-4 py-3 border border-graph outline-none focus:border-mustard text-sm font-bold" />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {[["todos", "Todos os pedidos"], ["entrega", "Só para entrega"]].map(([id, label]) => (
+              <button key={id} type="button" onClick={() => setPedidoMinimoModo(id)}
+                className={`py-2.5 rounded-xl border text-sm font-bold transition ${pedidoMinimoModo === id ? "bg-mustard text-ink border-transparent" : "bg-ink border-graph text-mut"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-mut/60">"Só para entrega": retirada e unidade continuam sem mínimo; o valor só é exigido quando o cliente escolhe receber no endereço.</p>
+        </div>
 
         {/* Cadastro de unidades — só aparece se o modo unidade estiver ligado */}
         {entUnidade && (
@@ -2452,3 +2485,250 @@ function Aprovacao({ data, reload }) {
     </div>
   );
 }
+
+/* ---------- ANÚNCIOS (parceiros/patrocinadores) -------------------------- */
+const ANUNCIO_VAZIO = {
+  id: null, titulo: "", texto: "", imagem_url: null, anunciante: "", botao_texto: "Clique aqui e saiba mais",
+  destino: "whatsapp", whatsapp: "", mensagem: "Olá! Vi o anúncio no app de pedidos e quero saber mais.",
+  url: "", no_acompanhamento: true, no_cardapio: false, ativo: true,
+};
+
+function Anuncios({ data, reload }) {
+  const anuncios = data.anuncios;
+  const [editando, setEditando] = useState(null);
+
+  if (anuncios === null) {
+    return (
+      <div className="bg-[#2a2418] border border-[#5c4f2f] rounded-2xl p-5 text-sm text-[#E8C977]">
+        Falta criar a tabela de anúncios no Supabase. Rode o arquivo <strong>guilucca-migracao-anuncios-minimo.sql</strong> no SQL Editor e recarregue esta página.
+      </div>
+    );
+  }
+
+  if (editando) {
+    return <AnuncioForm inicial={editando} marcaLoja={data.settings?.marca || ""} onCancel={() => setEditando(null)} onSaved={() => { setEditando(null); reload(); }} />;
+  }
+
+  const alternarAtivo = async (a) => { await setAnuncioCampos(a.id, { ativo: !a.ativo }); reload(); };
+  const zerar = async (a) => {
+    if (!confirm(`Zerar visualizações e cliques de "${a.titulo || "anúncio"}"?`)) return;
+    await setAnuncioCampos(a.id, { visualizacoes: 0, cliques: 0 }); reload();
+  };
+  const excluir = async (a) => {
+    if (!confirm(`Excluir o anúncio "${a.titulo || "sem título"}"?`)) return;
+    await deleteAnuncio(a.id); reload();
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <h3 className="font-black text-xl flex items-center gap-2">
+            <Megaphone size={20} className="text-mustard" /> Anúncios de parceiros
+          </h3>
+          <p className="text-sm text-mut mt-1">Aparecem para o cliente na tela de acompanhamento e/ou no fim do cardápio.</p>
+        </div>
+        <button onClick={() => setEditando({ ...ANUNCIO_VAZIO })}
+          className="px-4 py-2.5 rounded-xl bg-mustard text-ink font-black flex items-center gap-2">
+          <Plus size={18} /> Novo anúncio
+        </button>
+      </div>
+
+      {anuncios.length === 0 ? (
+        <p className="text-mut text-center py-10 bg-coal rounded-2xl border border-graph">
+          Nenhum anúncio ainda. Crie o primeiro para testar.
+        </p>
+      ) : (
+        <div className="space-y-3">
+          {anuncios.map((a) => {
+            const taxa = a.visualizacoes > 0 ? (a.cliques / a.visualizacoes) * 100 : 0;
+            const semLink = !linkAnuncio(a);
+            return (
+              <div key={a.id} className={`bg-coal rounded-2xl border border-graph p-4 ${a.ativo ? "" : "opacity-60"}`}>
+                <div className="flex items-start gap-3">
+                  {a.imagem_url
+                    ? <img src={a.imagem_url} alt="" className="w-16 h-16 rounded-lg object-cover shrink-0" />
+                    : <div className="w-16 h-16 rounded-lg bg-ink grid place-items-center shrink-0"><Megaphone size={22} className="text-mut" /></div>}
+                  <div className="flex-1 min-w-0">
+                    <p className="font-black truncate">{a.titulo || "Sem título"}</p>
+                    <p className="text-xs text-mut mt-0.5">
+                      {[a.no_acompanhamento && "Acompanhamento", a.no_cardapio && "Cardápio"].filter(Boolean).join(" + ") || "Nenhuma posição marcada"}
+                      {" · "}{a.destino === "site" ? "Site" : "WhatsApp"}
+                    </p>
+                    {semLink && <p className="text-xs text-burnt font-bold mt-1">Sem destino preenchido — não aparece no app.</p>}
+                  </div>
+                  <span className={`text-[11px] font-black px-2 py-1 rounded-full shrink-0 ${a.ativo ? "bg-[#7BC96F] text-[#11200d]" : "bg-graph text-mut"}`}>
+                    {a.ativo ? "No ar" : "Pausado"}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 mt-3">
+                  <div className="bg-ink rounded-lg px-3 py-2">
+                    <p className="text-[10px] text-mut font-bold uppercase flex items-center gap-1"><Eye size={11} /> Vistos</p>
+                    <p className="font-black text-lg">{a.visualizacoes}</p>
+                  </div>
+                  <div className="bg-ink rounded-lg px-3 py-2">
+                    <p className="text-[10px] text-mut font-bold uppercase flex items-center gap-1"><MousePointerClick size={11} /> Cliques</p>
+                    <p className="font-black text-lg">{a.cliques}</p>
+                  </div>
+                  <div className="bg-ink rounded-lg px-3 py-2">
+                    <p className="text-[10px] text-mut font-bold uppercase">Taxa</p>
+                    <p className="font-black text-lg text-mustard">{taxa.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</p>
+                  </div>
+                </div>
+
+                <div className="flex gap-2 mt-3 flex-wrap">
+                  <button onClick={() => setEditando(a)}
+                    className="flex-1 py-2 rounded-lg bg-graph hover:bg-mustard hover:text-ink font-bold text-sm flex items-center justify-center gap-1.5 transition">
+                    <Pencil size={14} /> Editar
+                  </button>
+                  <button onClick={() => alternarAtivo(a)}
+                    className="flex-1 py-2 rounded-lg bg-graph font-bold text-sm flex items-center justify-center gap-1.5 transition hover:text-cream text-mut">
+                    <Power size={14} /> {a.ativo ? "Pausar" : "Ativar"}
+                  </button>
+                  <button onClick={() => zerar(a)}
+                    className="py-2 px-3 rounded-lg bg-graph text-mut hover:text-cream font-bold text-sm transition">
+                    Zerar
+                  </button>
+                  <button onClick={() => excluir(a)}
+                    className="py-2 px-3 rounded-lg bg-graph text-mut hover:text-burnt transition">
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <p className="text-[11px] text-mut/70">
+        "Vistos" conta 1 vez por pessoa a cada visita (recarregar a página não infla o número). "Taxa" = cliques ÷ vistos.
+      </p>
+    </div>
+  );
+}
+
+function AnuncioForm({ inicial, onCancel, onSaved, marcaLoja = "" }) {
+  const [a, setA] = useState(inicial);
+  const [busy, setBusy] = useState(false);
+  const [subindo, setSubindo] = useState(false);
+  const [erro, setErro] = useState("");
+  const set = (k, v) => setA((x) => ({ ...x, [k]: v }));
+  const inputCls = "w-full bg-ink rounded-xl px-4 py-3 border border-graph outline-none focus:border-mustard text-sm";
+
+  const enviarImagem = async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setSubindo(true); setErro("");
+    try { set("imagem_url", await uploadImagemAnuncio(f)); }
+    catch (_) { setErro("Não foi possível enviar a imagem."); }
+    finally { setSubindo(false); e.target.value = ""; }
+  };
+
+  const salvar = async () => {
+    if (!a.titulo.trim() && !a.imagem_url) { setErro("Coloque pelo menos um título ou uma imagem."); return; }
+    if (!linkAnuncio(a)) { setErro(a.destino === "site" ? "Informe o endereço do site." : "Informe o número de WhatsApp."); return; }
+    if (!a.no_acompanhamento && !a.no_cardapio) { setErro("Marque pelo menos uma posição."); return; }
+    setBusy(true); setErro("");
+    try { await saveAnuncio(a); onSaved(); }
+    catch (_) { setErro("Erro ao salvar. Confira a conexão e tente de novo."); setBusy(false); }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h3 className="font-black text-xl">{a.id ? "Editar anúncio" : "Novo anúncio"}</h3>
+        <button onClick={onCancel} className="text-mut hover:text-cream p-1"><X size={22} /></button>
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-5 items-start">
+        <div className="bg-coal rounded-2xl border border-graph p-5 space-y-4">
+          {/* Imagem */}
+          <div>
+            <label className="text-xs font-bold text-mut mb-1.5 block uppercase tracking-wide">Imagem (opcional)</label>
+            <div className="flex items-center gap-2 flex-wrap">
+              <label className="px-4 py-2.5 rounded-xl bg-graph hover:bg-mustard hover:text-ink font-bold text-sm cursor-pointer flex items-center gap-2 transition">
+                <Upload size={16} /> {subindo ? "Enviando..." : a.imagem_url ? "Trocar imagem" : "Enviar imagem"}
+                <input type="file" accept="image/*" onChange={enviarImagem} className="hidden" disabled={subindo} />
+              </label>
+              {a.imagem_url && (
+                <button onClick={() => set("imagem_url", null)} className="text-sm text-mut hover:text-burnt font-bold">Remover</button>
+              )}
+            </div>
+            <p className="text-[11px] text-mut/60 mt-1.5">Formato deitado funciona melhor (ex: 1200 × 630). A imagem é reduzida automaticamente.</p>
+          </div>
+
+          <LabeledInput label="Nome do anunciante" value={a.anunciante || ""} onChange={(v) => set("anunciante", v)} placeholder="Ex: Trinity Solaris" />
+          <p className="text-[11px] text-mut/60 -mt-2">Aparece no aviso "Você vai falar com ..., um parceiro" — evita o cliente achar que é a loja.</p>
+
+          <LabeledInput label="Título" value={a.titulo} onChange={(v) => set("titulo", v)} placeholder="Ex: Conta de luz alta? Gere sua própria energia" />
+
+          <div>
+            <label className="text-xs font-bold text-mut mb-1.5 block uppercase tracking-wide">Texto</label>
+            <textarea value={a.texto} onChange={(e) => set("texto", e.target.value)} rows={3}
+              placeholder="Ex: Simulação gratuita de energia solar para sua casa. Atendemos São Paulo e região."
+              className={inputCls + " resize-y"} />
+          </div>
+
+          <LabeledInput label="Texto do botão" value={a.botao_texto} onChange={(v) => set("botao_texto", v)} placeholder="Ex: Clique aqui e saiba mais" />
+
+          {/* Destino */}
+          <div>
+            <label className="text-xs font-bold text-mut mb-1.5 block uppercase tracking-wide">Ao clicar, abrir</label>
+            <div className="grid grid-cols-2 gap-2">
+              {[{ id: "whatsapp", label: "WhatsApp", icon: MessageCircle }, { id: "site", label: "Site", icon: ExternalLinkIcon }].map((d) => {
+                const Icon = d.icon;
+                const ativo = a.destino === d.id;
+                return (
+                  <button key={d.id} onClick={() => set("destino", d.id)}
+                    className={`py-2.5 rounded-xl border font-bold text-sm flex items-center justify-center gap-2 transition ${ativo ? "bg-mustard text-ink border-transparent" : "bg-ink border-graph text-mut"}`}>
+                    <Icon size={16} /> {d.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {a.destino === "site" ? (
+            <LabeledInput label="Endereço do site" value={a.url} onChange={(v) => set("url", v)} placeholder="Ex: trinitysolaris.com.br" />
+          ) : (
+            <>
+              <LabeledInput label="Número de WhatsApp" value={a.whatsapp} onChange={(v) => set("whatsapp", v)} placeholder="Ex: 11 91234-5678" />
+              <div>
+                <label className="text-xs font-bold text-mut mb-1.5 block uppercase tracking-wide">Mensagem que já vem escrita</label>
+                <textarea value={a.mensagem} onChange={(e) => set("mensagem", e.target.value)} rows={2} className={inputCls + " resize-y"} />
+              </div>
+            </>
+          )}
+
+          {/* Posições */}
+          <div className="space-y-3 border-t border-graph pt-4">
+            <ToggleRow titulo="Na tela de acompanhamento" sub="Depois do pedido, enquanto o cliente aguarda. Melhor lugar." on={a.no_acompanhamento} onToggle={() => set("no_acompanhamento", !a.no_acompanhamento)} />
+            <ToggleRow titulo="No fim do cardápio" sub="Abaixo dos produtos, antes do carrinho." on={a.no_cardapio} onToggle={() => set("no_cardapio", !a.no_cardapio)} />
+            <ToggleRow titulo="No ar" sub="Desligue para pausar sem apagar." on={a.ativo} onToggle={() => set("ativo", !a.ativo)} />
+          </div>
+
+          {erro && <p className="text-sm text-burnt font-bold">{erro}</p>}
+
+          <div className="flex gap-2">
+            <button onClick={onCancel} className="flex-1 py-3 rounded-xl bg-graph text-mut font-bold">Cancelar</button>
+            <button onClick={salvar} disabled={busy || subindo}
+              className="flex-1 py-3 rounded-xl bg-mustard text-ink font-black disabled:opacity-50">
+              {busy ? "Salvando..." : "Salvar anúncio"}
+            </button>
+          </div>
+        </div>
+
+        {/* Prévia ao vivo */}
+        <div className="md:sticky md:top-4">
+          <p className="text-xs font-bold text-mut mb-2 uppercase tracking-wide">Prévia (como o cliente vê)</p>
+          <div className="bg-ink rounded-2xl p-3 border border-graph">
+            <AnuncioCard anuncio={a} loja={marcaLoja} onAbrir={() => { const l = linkAnuncio(a); if (l) window.open(l, "_blank", "noopener"); }} />
+          </div>
+          <p className="text-[11px] text-mut/60 mt-2">Clicar na prévia testa o link, mas não conta como clique.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+

@@ -7,10 +7,11 @@ import {
 } from "lucide-react";
 import {
   listBurgers, getBatchConfig, listOrders, createOrder,
-  totalLanchesPedidos, brl, getSettings, listIngredients, listUnidades,
+  totalLanchesPedidos, brl, faltaParaMinimo, valorMinimoAplicavel, getSettings, listIngredients, listUnidades,
   quantidadePedidaPorLanche, estoqueRestante, listCategorias,
 } from "../lib/api";
 import { Brand, Spinner, CenterMessage } from "./ui";
+import AnuncioSlot from "./Anuncio";
 
 const PAGAMENTOS = [
   { id: "pix",      label: "PIX",      icon: Smartphone },
@@ -129,6 +130,10 @@ export default function ClientePage() {
 
   const total = cart.reduce((s, it) => s + it.preco * (it.qtd || 1), 0);
   const totalUnidades = cart.length;
+  // pedido mínimo: "todos" trava já no carrinho; "entrega" só quando escolher endereço
+  const faltaMinimo = faltaParaMinimo(settings, total, entregaModo);
+  const minimoSoEntrega = settings?.pedido_minimo_modo === "entrega";
+  const faltaNaBarra = minimoSoEntrega ? 0 : faltaMinimo;
 
   const cap = 0; // capacidade de lote removida — controle agora é por estoque de cada lanche
   const restantes = Infinity;
@@ -174,7 +179,7 @@ export default function ClientePage() {
 
   const enviar = async () => {
     if (!cliente.trim() || !telefone.trim() || cart.length === 0) return;
-    if (estouraCapacidade || !entregaValida()) return;
+    if (estouraCapacidade || !entregaValida() || faltaMinimo > 0) return;
     setEnviando(true);
     setErro("");
     try {
@@ -413,6 +418,8 @@ export default function ClientePage() {
             {erro}
           </p>
         )}
+        {/* Espaço de parceiro: no fim da página, depois do carrinho */}
+        <AnuncioSlot posicao="cardapio" loja={settings?.marca || ""} className="mt-10" />
       </main>
 
       {configurando && (
@@ -443,12 +450,17 @@ export default function ClientePage() {
                 </div>
                 <button
                   onClick={() => setMostrarCheckout(true)}
-                  className="px-6 py-3.5 rounded-xl bg-gradient-to-r from-mustard to-burnt text-ink font-black active:scale-[0.99] transition"
+                  disabled={faltaNaBarra > 0}
+                  className="px-6 py-3.5 rounded-xl bg-gradient-to-r from-mustard to-burnt text-ink font-black active:scale-[0.99] transition disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Finalizar pedido
                 </button>
               </div>
-            ) : (
+            ) : null}
+            {!mostrarCheckout && faltaNaBarra > 0 && (
+              <AvisoMinimo minimo={valorMinimoAplicavel(settings, entregaModo)} falta={faltaNaBarra} className="mt-3" />
+            )}
+            {!mostrarCheckout ? null : (
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="font-black">Finalizar — {brl(total)}</span>
@@ -516,9 +528,14 @@ export default function ClientePage() {
                   )}
                 </div>
 
+                {faltaMinimo > 0 && (
+                  <AvisoMinimo minimo={valorMinimoAplicavel(settings, entregaModo)} falta={faltaMinimo}
+                    soEntrega={minimoSoEntrega} />
+                )}
+
                 <button
                   onClick={() => setRevisando(true)}
-                  disabled={!cliente.trim() || !telefone.trim() || enviando || estouraCapacidade || !entregaValida()}
+                  disabled={!cliente.trim() || !telefone.trim() || enviando || estouraCapacidade || !entregaValida() || faltaMinimo > 0}
                   className="w-full py-3.5 rounded-xl bg-gradient-to-r from-mustard to-burnt text-ink font-black text-base disabled:opacity-40 disabled:cursor-not-allowed transition active:scale-[0.99]"
                 >
                   Revisar e enviar
@@ -834,6 +851,22 @@ function Field({ icon, placeholder, value, onChange }) {
         onChange={(e) => onChange(e.target.value)}
         className="bg-transparent py-3 w-full placeholder-mut/60 outline-none text-sm"
       />
+    </div>
+  );
+}
+
+/* Aviso de pedido mínimo (barra do carrinho e checkout). */
+function AvisoMinimo({ minimo, falta, soEntrega, className = "" }) {
+  return (
+    <div className={`bg-burnt/15 border border-burnt/50 rounded-xl px-3 py-2.5 ${className}`}>
+      <p className="text-sm font-black text-[#F2A37E]">
+        {soEntrega ? "Entrega" : "Pedido mínimo"}: {brl(minimo)} · faltam {brl(falta)}
+      </p>
+      <p className="text-xs text-mut mt-0.5">
+        {soEntrega
+          ? "Adicione mais itens para receber em casa, ou escolha retirar no local."
+          : "Adicione mais itens para conseguir finalizar o pedido."}
+      </p>
     </div>
   );
 }
