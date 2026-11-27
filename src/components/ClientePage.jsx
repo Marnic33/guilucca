@@ -128,6 +128,27 @@ export default function ClientePage() {
   };
   const removerDoCarrinho = (uid) => setCart((c) => c.filter((i) => i.uid !== uid));
 
+  // quanto ainda dá para somar deste produto (estoque e máximo por pedido)
+  const podeAumentar = (it) => {
+    const b = burgers.find((x) => x.id === it.burgerId);
+    if (!b) return true;
+    const noCarrinho = cart.filter((x) => x.burgerId === b.id).reduce((s, x) => s + (x.qtd || 1), 0);
+    const base = estoqueRestante(b, pedidasMap);
+    if (base !== null && noCarrinho >= base) return false;
+    if (b.qtd_maxima && noCarrinho >= b.qtd_maxima) return false;
+    return true;
+  };
+  // muda a quantidade de um item (usado na revisão); chegando a 0, remove
+  const alterarQtd = (uid, delta) => {
+    setCart((c) => {
+      const novo = c
+        .map((x) => (x.uid === uid ? { ...x, qtd: (x.qtd || 1) + delta } : x))
+        .filter((x) => (x.qtd || 1) > 0);
+      if (novo.length === 0) { setRevisando(false); setMostrarCheckout(false); }
+      return novo;
+    });
+  };
+
   const total = cart.reduce((s, it) => s + it.preco * (it.qtd || 1), 0);
   const totalUnidades = cart.length;
   // pedido mínimo: "todos" trava já no carrinho; "entrega" só quando escolher endereço
@@ -270,6 +291,14 @@ export default function ClientePage() {
                 Ajuste o que precisar — remova o que faltou ou adicione outros sabores — e envie novamente.
               </p>
             </div>
+          </div>
+        )}
+
+        {Number(settings?.pedido_minimo) > 0 && (
+          <div className="mb-4 rounded-xl bg-mustard/10 border border-mustard/40 px-4 py-2.5 text-sm font-bold text-mustard">
+            {minimoSoEntrega
+              ? `🛵 Entrega para pedidos a partir de ${brl(Number(settings.pedido_minimo))}`
+              : `🛒 Pedido mínimo: ${brl(Number(settings.pedido_minimo))}`}
           </div>
         )}
 
@@ -453,7 +482,7 @@ export default function ClientePage() {
                   disabled={faltaNaBarra > 0}
                   className="px-6 py-3.5 rounded-xl bg-gradient-to-r from-mustard to-burnt text-ink font-black active:scale-[0.99] transition disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  Finalizar pedido
+                  {faltaNaBarra > 0 ? "Abaixo do mínimo" : "Finalizar pedido"}
                 </button>
               </div>
             ) : null}
@@ -572,21 +601,35 @@ export default function ClientePage() {
                       {it.foto_url
                         ? <img src={it.foto_url} alt="" className="w-9 h-9 rounded-lg object-cover shrink-0" />
                         : <span className="text-xl">{it.emoji}</span>}
-                      <div className="flex-1">
-                        <p className="font-bold text-sm">
-                          {it.qtd > 1 && <span className="text-mustard">{it.qtd}x </span>}
-                          {it.nome}
-                        </p>
+                      <div className="flex-1 min-w-0">
+                        <p className="font-bold text-sm">{it.nome}</p>
                         {(it.removidos || []).length > 0 && (
                           <p className="text-xs text-burnt font-bold">sem: {it.removidos.join(", ")}</p>
                         )}
                         {it.obs && <p className="text-xs text-mut italic">↳ {it.obs}</p>}
+                        <div className="mt-2 flex items-center gap-2">
+                          <button type="button" onClick={() => alterarQtd(it.uid, -1)}
+                            aria-label={(it.qtd || 1) > 1 ? "Diminuir" : "Remover"}
+                            className="w-8 h-8 rounded-lg bg-graph grid place-items-center hover:bg-burnt hover:text-ink transition">
+                            {(it.qtd || 1) > 1 ? <Minus size={15} /> : <Trash2 size={14} />}
+                          </button>
+                          <span className="w-7 text-center font-black">{it.qtd || 1}</span>
+                          <button type="button" onClick={() => alterarQtd(it.uid, +1)} disabled={!podeAumentar(it)}
+                            aria-label="Aumentar"
+                            className="w-8 h-8 rounded-lg bg-graph grid place-items-center hover:bg-mustard hover:text-ink transition disabled:opacity-30 disabled:hover:bg-graph disabled:hover:text-cream">
+                            <Plus size={15} />
+                          </button>
+                        </div>
                       </div>
                       <span className="font-black text-mustard text-sm">{brl(it.preco * (it.qtd || 1))}</span>
                     </div>
                   ))}
                 </div>
               </div>
+
+              {faltaMinimo > 0 && (
+                <AvisoMinimo minimo={valorMinimoAplicavel(settings, entregaModo)} falta={faltaMinimo} soEntrega={minimoSoEntrega} />
+              )}
 
               {/* Dados */}
               <div className="bg-ink rounded-xl p-3 space-y-1 text-sm">
@@ -609,7 +652,7 @@ export default function ClientePage() {
               </button>
               <button
                 onClick={enviar}
-                disabled={enviando}
+                disabled={enviando || faltaMinimo > 0}
                 className="w-full py-3.5 rounded-xl bg-gradient-to-r from-mustard to-burnt text-ink font-black disabled:opacity-50 flex items-center justify-center gap-2 active:scale-[0.99] transition"
               >
                 <Check size={18} /> {enviando ? "Enviando..." : "Confirmar e enviar"}
@@ -857,8 +900,12 @@ function Field({ icon, placeholder, value, onChange }) {
 
 /* Aviso de pedido mínimo (barra do carrinho e checkout). */
 function AvisoMinimo({ minimo, falta, soEntrega, className = "" }) {
+  const pct = minimo > 0 ? Math.min(100, Math.round(((minimo - falta) / minimo) * 100)) : 100;
   return (
     <div className={`bg-burnt/15 border border-burnt/50 rounded-xl px-3 py-2.5 ${className}`}>
+      <div className="h-1.5 rounded-full bg-ink overflow-hidden mb-2">
+        <div className="h-full bg-gradient-to-r from-mustard to-burnt" style={{ width: `${pct}%` }} />
+      </div>
       <p className="text-sm font-black text-[#F2A37E]">
         {soEntrega ? "Entrega" : "Pedido mínimo"}: {brl(minimo)} · faltam {brl(falta)}
       </p>

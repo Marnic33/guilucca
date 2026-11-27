@@ -448,9 +448,10 @@ export async function saveSettings(patch) {
     const { pedido_minimo, pedido_minimo_modo, ...resto } = patch;
     const r = await supabase.from("settings").update(resto).eq("id", 1);
     if (r.error) throw r.error;
-    return;
+    return { semPedidoMinimo: true };
   }
   if (error) throw error;
+  return {};
 }
 
 /* ---------- CATEGORIAS ----------------------------------------------------- */

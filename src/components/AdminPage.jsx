@@ -1591,6 +1591,7 @@ function Aparencia({ data, reload }) {
   const [entEndereco, setEntEndereco] = useState(!!s.entrega_endereco);
   const [entUnidade, setEntUnidade] = useState(!!s.entrega_unidade);
   const [pedidoMinimo, setPedidoMinimo] = useState(Number(s.pedido_minimo) > 0 ? String(s.pedido_minimo).replace(".", ",") : "");
+  const [avisoMinimoSql, setAvisoMinimoSql] = useState(false);
   const [pedidoMinimoModo, setPedidoMinimoModo] = useState(s.pedido_minimo_modo === "entrega" ? "entrega" : "todos");
   const [novaUnidade, setNovaUnidade] = useState("");
   const [horariosRetirada, setHorariosRetirada] = useState(s.horarios_retirada || []);
@@ -1648,7 +1649,7 @@ function Aparencia({ data, reload }) {
   const salvar = async () => {
     setBusy(true);
     try {
-      await saveSettings({
+      const r = await saveSettings({
         marca, banner_titulo: titulo, banner_sub: sub, banner_selo: selo,
         msg_aceite: msgAceite, msg_recusa: msgRecusa, msg_pronto: msgPronto,
         msg_aguardando: msgAguardando, motivos_recusa: motivosRecusa,
@@ -1663,6 +1664,8 @@ function Aparencia({ data, reload }) {
         horarios_retirada: horariosRetirada,
         datas_disponiveis: datasDisponiveis,
       });
+      // o banco ainda não tem as colunas do pedido mínimo: avisa em vez de "sumir" o valor
+      setAvisoMinimoSql(!!(r && r.semPedidoMinimo));
       setOk(true);
       setTimeout(() => setOk(false), 2500);
       reload();
@@ -1925,6 +1928,11 @@ function Aparencia({ data, reload }) {
               </button>
             ))}
           </div>
+          {avisoMinimoSql && (
+            <p className="text-xs font-bold text-burnt bg-burnt/10 border border-burnt/40 rounded-lg px-3 py-2">
+              O pedido mínimo NÃO foi salvo: falta rodar o arquivo guilucca-migracao-anuncios-minimo.sql no SQL Editor do Supabase. O resto foi salvo.
+            </p>
+          )}
           <p className="text-[11px] text-mut/60">"Só para entrega": retirada e unidade continuam sem mínimo; o valor só é exigido quando o cliente escolhe receber no endereço.</p>
         </div>
 
