@@ -33,7 +33,18 @@ export default function ClientePage() {
   const [avisoRefez, setAvisoRefez] = useState(false);
   const [configurando, setConfigurando] = useState(null);
   const [cliente, setCliente] = useState("");
-  const [telefone, setTelefone] = useState("");
+  // telefone em duas partes obrigatórias: DDD (2 dígitos) + celular (9 dígitos)
+  const [ddd, setDdd] = useState("");
+  const [numero, setNumero] = useState("");
+  const telefoneValido = /^[1-9][0-9]$/.test(ddd) && /^9\d{8}$/.test(numero);
+  const telefone = telefoneValido ? `(${ddd}) ${numero.slice(0, 5)}-${numero.slice(5)}` : "";
+  const setTelefone = (t) => {
+    // aceita "(11) 98888-7777", "5511988887777", "988887777"...
+    let d = String(t || "").replace(/\D/g, "").replace(/^0+/, "");
+    if (d.startsWith("55") && d.length >= 12) d = d.slice(2);
+    if (d.length >= 10) { setDdd(d.slice(0, 2)); setNumero(d.slice(2, 11)); }
+    else setNumero(d.slice(0, 9));
+  };
   const [pagamento, setPagamento] = useState("pix");
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState("");
@@ -199,7 +210,7 @@ export default function ClientePage() {
   };
 
   const enviar = async () => {
-    if (!cliente.trim() || !telefone.trim() || cart.length === 0) return;
+    if (!cliente.trim() || !telefoneValido || cart.length === 0) return;
     if (estouraCapacidade || !entregaValida() || faltaMinimo > 0) return;
     setEnviando(true);
     setErro("");
@@ -504,10 +515,8 @@ export default function ClientePage() {
                   </p>
                 )}
 
-                <div className="grid grid-cols-2 gap-2">
-                  <Field icon={<User size={16} />} placeholder="Seu nome" value={cliente} onChange={setCliente} />
-                  <Field icon={<Phone size={16} />} placeholder="Telefone" value={telefone} onChange={setTelefone} />
-                </div>
+                <Field icon={<User size={16} />} placeholder="Seu nome" value={cliente} onChange={setCliente} />
+                <CampoTelefone ddd={ddd} numero={numero} onDdd={setDdd} onNumero={setNumero} />
 
                 {/* Entrega — só aparece se a loja habilitou algo além de retirada simples */}
                 <EntregaSelector
@@ -564,7 +573,7 @@ export default function ClientePage() {
 
                 <button
                   onClick={() => setRevisando(true)}
-                  disabled={!cliente.trim() || !telefone.trim() || enviando || estouraCapacidade || !entregaValida() || faltaMinimo > 0}
+                  disabled={!cliente.trim() || !telefoneValido || enviando || estouraCapacidade || !entregaValida() || faltaMinimo > 0}
                   className="w-full py-3.5 rounded-xl bg-gradient-to-r from-mustard to-burnt text-ink font-black text-base disabled:opacity-40 disabled:cursor-not-allowed transition active:scale-[0.99]"
                 >
                   Revisar e enviar
@@ -894,6 +903,66 @@ function Field({ icon, placeholder, value, onChange }) {
         onChange={(e) => onChange(e.target.value)}
         className="bg-transparent py-3 w-full placeholder-mut/60 outline-none text-sm"
       />
+    </div>
+  );
+}
+
+/* Telefone obrigatório: DDD + celular, só números, com máscara.
+   Ao completar o DDD, o cursor pula sozinho para o número. */
+function CampoTelefone({ ddd, numero, onDdd, onNumero }) {
+  const refNumero = React.useRef(null);
+  const so = (v, max) => v.replace(/\D/g, "").slice(0, max);
+  const mostrado = numero.length > 5 ? `${numero.slice(0, 5)}-${numero.slice(5)}` : numero;
+  const dddOk = /^[1-9][0-9]$/.test(ddd);
+  const numOk = /^9\d{8}$/.test(numero);
+  let erro = "";
+  if (ddd.length > 0 && !dddOk) erro = ddd.length < 2 ? "DDD tem 2 números (ex: 11)." : "DDD inválido.";
+  else if (numero.length > 0 && numero[0] !== "9") erro = "O celular começa com 9.";
+  else if (numero.length > 0 && numero.length < 9) erro = `Faltam ${9 - numero.length} número(s) no celular.`;
+  const borda = (ok, v) => (v.length === 0 ? "border-graph" : ok ? "border-[#7BC96F]/60" : "border-burnt/70");
+
+  return (
+    <div>
+      <p className="text-xs font-bold text-mut mb-1.5 flex items-center gap-1.5 uppercase tracking-wide">
+        <Phone size={13} /> WhatsApp / celular <span className="text-burnt">*</span>
+      </p>
+      <div className="flex gap-2">
+        <div className={`w-[5.5rem] shrink-0 bg-ink rounded-xl px-3 border focus-within:border-mustard transition ${borda(dddOk, ddd)}`}>
+          <span className="block text-[10px] font-bold text-mut pt-1.5 leading-none">DDD</span>
+          <input
+            inputMode="numeric" autoComplete="tel-area-code" placeholder="11" maxLength={2}
+            value={ddd}
+            onChange={(e) => {
+              const tudo = e.target.value.replace(/\D/g, "").replace(/^0+/, "");
+              // colou o número inteiro no DDD: separa sozinho
+              if (tudo.length > 2) { onDdd(tudo.slice(0, 2)); onNumero(tudo.slice(2, 11)); return; }
+              const v = tudo;
+              onDdd(v);
+              if (v.length === 2 && refNumero.current) refNumero.current.focus();
+            }}
+            className="bg-transparent pb-2 pt-0.5 w-full placeholder-mut/40 outline-none text-base font-bold tracking-widest"
+          />
+        </div>
+        <div className={`flex-1 bg-ink rounded-xl px-3 border focus-within:border-mustard transition ${borda(numOk, numero)}`}>
+          <span className="block text-[10px] font-bold text-mut pt-1.5 leading-none">Número</span>
+          <input
+            ref={refNumero}
+            inputMode="numeric" autoComplete="tel-local" placeholder="91234-5678" maxLength={16}
+            value={mostrado}
+            onChange={(e) => {
+              let d = e.target.value.replace(/\D/g, "");
+              if (d.startsWith("55") && d.length >= 12) d = d.slice(2);
+              // colou "11988887777" no número: separa o DDD
+              if (d.length >= 10) { onDdd(d.replace(/^0+/, "").slice(0, 2)); onNumero(d.replace(/^0+/, "").slice(2, 11)); return; }
+              onNumero(d.slice(0, 9));
+            }}
+            className="bg-transparent pb-2 pt-0.5 w-full placeholder-mut/40 outline-none text-base font-bold tracking-wider"
+          />
+        </div>
+      </div>
+      {erro
+        ? <p className="text-xs font-bold text-burnt mt-1.5">{erro}</p>
+        : !(dddOk && numOk) && <p className="text-[11px] text-mut/70 mt-1.5">Obrigatório. Usamos para avisar pelo WhatsApp quando o pedido for aceito.</p>}
     </div>
   );
 }
