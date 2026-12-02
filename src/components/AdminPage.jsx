@@ -21,6 +21,7 @@ import {
   listCategorias, addCategoria, deleteCategoria, reordenarCategorias, entregarPedidoCompleto,
   listUnidades, addUnidade, deleteUnidade,
   calcShoppingList, calcBurgerCounts, totalLanchesPedidos, brl,
+  modosMinimo, MODOS_MINIMO,
   listAnuncios, saveAnuncio, setAnuncioCampos, deleteAnuncio, uploadImagemAnuncio, linkAnuncio,
 } from "../lib/api";
 import { Brand, Spinner, StatusBadge } from "./ui";
@@ -1592,7 +1593,9 @@ function Aparencia({ data, reload }) {
   const [entUnidade, setEntUnidade] = useState(!!s.entrega_unidade);
   const [pedidoMinimo, setPedidoMinimo] = useState(Number(s.pedido_minimo) > 0 ? String(s.pedido_minimo).replace(".", ",") : "");
   const [avisoMinimoSql, setAvisoMinimoSql] = useState(false);
-  const [pedidoMinimoModo, setPedidoMinimoModo] = useState(s.pedido_minimo_modo === "entrega" ? "entrega" : "todos");
+  const [pedidoMinimoModos, setPedidoMinimoModos] = useState(() => modosMinimo(s));
+  const alternarModoMinimo = (id) =>
+    setPedidoMinimoModos((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]));
   const [novaUnidade, setNovaUnidade] = useState("");
   const [horariosRetirada, setHorariosRetirada] = useState(s.horarios_retirada || []);
   const [novoHorario, setNovoHorario] = useState("");
@@ -1660,7 +1663,9 @@ function Aparencia({ data, reload }) {
         entrega_endereco: entEndereco,
         entrega_unidade: entUnidade,
         pedido_minimo: Math.max(0, Number(String(pedidoMinimo).replace(/\./g, "").replace(",", ".")) || 0),
-        pedido_minimo_modo: pedidoMinimoModo,
+        pedido_minimo_modos: pedidoMinimoModos,
+        // versão anterior: mantém coerente para quem ainda usa o campo antigo
+        pedido_minimo_modo: pedidoMinimoModos.length === 3 ? "todos" : "entrega",
         horarios_retirada: horariosRetirada,
         datas_disponiveis: datasDisponiveis,
       });
@@ -1920,20 +1925,30 @@ function Aparencia({ data, reload }) {
               placeholder="Ex: 100,00"
               className="w-40 bg-ink rounded-xl px-4 py-3 border border-graph outline-none focus:border-mustard text-sm font-bold" />
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            {[["todos", "Todos os pedidos"], ["entrega", "Só para entrega"]].map(([id, label]) => (
-              <button key={id} type="button" onClick={() => setPedidoMinimoModo(id)}
-                className={`py-2.5 rounded-xl border text-sm font-bold transition ${pedidoMinimoModo === id ? "bg-mustard text-ink border-transparent" : "bg-ink border-graph text-mut"}`}>
-                {label}
-              </button>
-            ))}
+          <p className="text-xs font-bold text-mut uppercase tracking-wide">Vale para (marque uma ou mais)</p>
+          <div className="space-y-2">
+            {MODOS_MINIMO.map(({ id, label }) => {
+              const on = pedidoMinimoModos.includes(id);
+              return (
+                <button key={id} type="button" onClick={() => alternarModoMinimo(id)}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl border text-sm font-bold text-left transition ${on ? "bg-mustard/15 border-mustard text-cream" : "bg-ink border-graph text-mut"}`}>
+                  <span className={`w-5 h-5 rounded-md border-2 grid place-items-center shrink-0 ${on ? "bg-mustard border-mustard text-ink" : "border-mut"}`}>
+                    {on && <Check size={13} />}
+                  </span>
+                  {label}
+                </button>
+              );
+            })}
           </div>
+          {Number(String(pedidoMinimo).replace(",", ".")) > 0 && pedidoMinimoModos.length === 0 && (
+            <p className="text-xs font-bold text-burnt">Nenhuma opção marcada: o mínimo não vai valer para nenhum pedido.</p>
+          )}
           {avisoMinimoSql && (
             <p className="text-xs font-bold text-burnt bg-burnt/10 border border-burnt/40 rounded-lg px-3 py-2">
               O pedido mínimo NÃO foi salvo: falta rodar o arquivo guilucca-migracao-anuncios-minimo.sql no SQL Editor do Supabase. O resto foi salvo.
             </p>
           )}
-          <p className="text-[11px] text-mut/60">"Só para entrega": retirada e unidade continuam sem mínimo; o valor só é exigido quando o cliente escolhe receber no endereço.</p>
+          <p className="text-[11px] text-mut/60">As formas desmarcadas ficam sem mínimo. Ex: marcar só as entregas deixa a retirada livre.</p>
         </div>
 
         {/* Cadastro de unidades — só aparece se o modo unidade estiver ligado */}
