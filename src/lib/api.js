@@ -445,7 +445,7 @@ export async function saveSettings(patch) {
     .eq("id", 1);
   // banco ainda sem as colunas de pedido mínimo (SQL não rodado): salva o resto
   if (error && /pedido_minimo/i.test(error.message || "")) {
-    const { pedido_minimo, pedido_minimo_modo, ...resto } = patch;
+    const { pedido_minimo, pedido_minimo_modo, pedido_minimo_modos, ...resto } = patch;
     const r = await supabase.from("settings").update(resto).eq("id", 1);
     if (r.error) throw r.error;
     return { semPedidoMinimo: true };
@@ -686,13 +686,38 @@ export function totalLanchesPedidos(orders) {
 }
 
 /* ---------- PEDIDO MÍNIMO ----------------------------------------------- */
-// Retorna quanto falta para atingir o pedido mínimo (0 = liberado).
-// modo "entrega": só vale quando o cliente escolhe receber no endereço.
+// O dono escolhe em quais formas de receber o mínimo vale:
+// "retirada", "endereco" (entrega no endereço) e/ou "unidade" (entrega no local).
+export const MODOS_MINIMO = [
+  { id: "endereco", label: "Entrega no endereço" },
+  { id: "unidade", label: "Entrega no local (unidade)" },
+  { id: "retirada", label: "Retirada" },
+];
+export function modosMinimo(settings) {
+  const m = settings?.pedido_minimo_modos;
+  if (Array.isArray(m)) return m.filter((x) => ["retirada", "endereco", "unidade"].includes(x));
+  // compatibilidade com a versão anterior (todos / só entrega)
+  return settings?.pedido_minimo_modo === "entrega" ? ["endereco"] : ["retirada", "endereco", "unidade"];
+}
+// Formas de receber que a loja oferece hoje (mesma regra do seletor do cliente)
+export function modosDisponiveis(settings) {
+  const m = [];
+  if (settings?.entrega_retirada !== false) m.push("retirada");
+  if (settings?.entrega_endereco) m.push("endereco");
+  if (settings?.entrega_unidade) m.push("unidade");
+  return m.length ? m : ["retirada"];
+}
+// Retorna o mínimo que vale para a forma escolhida (0 = sem mínimo).
 export function valorMinimoAplicavel(settings, entregaModo) {
   const min = Number(settings?.pedido_minimo) || 0;
   if (min <= 0) return 0;
-  if (settings?.pedido_minimo_modo === "entrega" && entregaModo !== "endereco") return 0;
-  return min;
+  return modosMinimo(settings).includes(entregaModo || "retirada") ? min : 0;
+}
+// true quando TODAS as formas oferecidas exigem o mínimo (trava já no carrinho)
+export function minimoEmTodasAsFormas(settings) {
+  if (!(Number(settings?.pedido_minimo) > 0)) return false;
+  const modos = modosMinimo(settings);
+  return modosDisponiveis(settings).every((m) => modos.includes(m));
 }
 export function faltaParaMinimo(settings, total, entregaModo) {
   const min = valorMinimoAplicavel(settings, entregaModo);
