@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import {
   listBurgers, getBatchConfig, listOrders, createOrder,
-  totalLanchesPedidos, brl, faltaParaMinimo, valorMinimoAplicavel, getSettings, listIngredients, listUnidades,
+  totalLanchesPedidos, brl, faltaParaMinimo, valorMinimoAplicavel, modosMinimo, minimoEmTodasAsFormas, getSettings, listIngredients, listUnidades,
   quantidadePedidaPorLanche, estoqueRestante, listCategorias,
 } from "../lib/api";
 import { Brand, Spinner, CenterMessage } from "./ui";
@@ -164,8 +164,15 @@ export default function ClientePage() {
   const totalUnidades = cart.length;
   // pedido mínimo: "todos" trava já no carrinho; "entrega" só quando escolher endereço
   const faltaMinimo = faltaParaMinimo(settings, total, entregaModo);
-  const minimoSoEntrega = settings?.pedido_minimo_modo === "entrega";
-  const faltaNaBarra = minimoSoEntrega ? 0 : faltaMinimo;
+  // se TODAS as formas oferecidas exigem o mínimo, trava já no carrinho;
+  // senão, só no checkout, conforme a forma escolhida
+  const minimoGeral = minimoEmTodasAsFormas(settings);
+  const minimoSoEntrega = !minimoGeral; // aviso sugere trocar a forma de receber
+  const faltaNaBarra = minimoGeral ? Math.max(0, Math.round(((Number(settings?.pedido_minimo) || 0) - total) * 100) / 100) : 0;
+  const NOMES_FORMA = { retirada: "retirada", endereco: "entrega no endereço", unidade: "entrega no local" };
+  const formasComMinimo = modosMinimo(settings)
+    .filter((m) => (m === "retirada" ? settings?.entrega_retirada !== false : m === "endereco" ? settings?.entrega_endereco : settings?.entrega_unidade))
+    .map((m) => NOMES_FORMA[m]);
 
   const cap = 0; // capacidade de lote removida — controle agora é por estoque de cada lanche
   const restantes = Infinity;
@@ -232,7 +239,13 @@ export default function ClientePage() {
       });
       navigate(`/pedido/${order.id}`);
     } catch (e) {
-      setErro("Erro ao enviar o pedido. Verifique a conexão e tente de novo.");
+      // o banco recusa pedidos abaixo do mínimo (trava no servidor)
+      if (/PEDIDO_MINIMO/.test(e?.message || "")) {
+        setErro("Seu pedido está abaixo do valor mínimo. Adicione mais itens para finalizar.");
+        setRevisando(false);
+      } else {
+        setErro("Erro ao enviar o pedido. Verifique a conexão e tente de novo.");
+      }
       setEnviando(false);
     }
   };
@@ -305,11 +318,11 @@ export default function ClientePage() {
           </div>
         )}
 
-        {Number(settings?.pedido_minimo) > 0 && (
+        {Number(settings?.pedido_minimo) > 0 && formasComMinimo.length > 0 && (
           <div className="mb-4 rounded-xl bg-mustard/10 border border-mustard/40 px-4 py-2.5 text-sm font-bold text-mustard">
-            {minimoSoEntrega
-              ? `🛵 Entrega para pedidos a partir de ${brl(Number(settings.pedido_minimo))}`
-              : `🛒 Pedido mínimo: ${brl(Number(settings.pedido_minimo))}`}
+            {minimoGeral
+              ? `🛒 Pedido mínimo: ${brl(Number(settings.pedido_minimo))}`
+              : `🛵 Pedido mínimo de ${brl(Number(settings.pedido_minimo))} para ${formasComMinimo.join(" e ")}`}
           </div>
         )}
 
@@ -498,7 +511,7 @@ export default function ClientePage() {
               </div>
             ) : null}
             {!mostrarCheckout && faltaNaBarra > 0 && (
-              <AvisoMinimo minimo={valorMinimoAplicavel(settings, entregaModo)} falta={faltaNaBarra} className="mt-3" />
+              <AvisoMinimo minimo={Number(settings?.pedido_minimo) || 0} falta={faltaNaBarra} className="mt-3" />
             )}
             {!mostrarCheckout ? null : (
               <div className="space-y-3">
@@ -976,11 +989,11 @@ function AvisoMinimo({ minimo, falta, soEntrega, className = "" }) {
         <div className="h-full bg-gradient-to-r from-mustard to-burnt" style={{ width: `${pct}%` }} />
       </div>
       <p className="text-sm font-black text-[#F2A37E]">
-        {soEntrega ? "Entrega" : "Pedido mínimo"}: {brl(minimo)} · faltam {brl(falta)}
+        Pedido mínimo: {brl(minimo)} · faltam {brl(falta)}
       </p>
       <p className="text-xs text-mut mt-0.5">
         {soEntrega
-          ? "Adicione mais itens para receber em casa, ou escolha retirar no local."
+          ? "Adicione mais itens, ou escolha outra forma de receber."
           : "Adicione mais itens para conseguir finalizar o pedido."}
       </p>
     </div>
