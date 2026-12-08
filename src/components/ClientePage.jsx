@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import {
   listBurgers, getBatchConfig, listOrders, createOrder,
-  totalLanchesPedidos, brl, faltaParaMinimo, valorMinimoAplicavel, modosMinimo, minimoEmTodasAsFormas, getSettings, listIngredients, listUnidades,
+  totalLanchesPedidos, brl, faltaParaMinimo, valorMinimoAplicavel, modosMinimo, minimoEmTodasAsFormas, textoRetirada, getSettings, listIngredients, listUnidades,
   quantidadePedidaPorLanche, estoqueRestante, listCategorias,
 } from "../lib/api";
 import { Brand, Spinner, CenterMessage } from "./ui";
@@ -169,7 +169,7 @@ export default function ClientePage() {
   const minimoGeral = minimoEmTodasAsFormas(settings);
   const minimoSoEntrega = !minimoGeral; // aviso sugere trocar a forma de receber
   const faltaNaBarra = minimoGeral ? Math.max(0, Math.round(((Number(settings?.pedido_minimo) || 0) - total) * 100) / 100) : 0;
-  const NOMES_FORMA = { retirada: "retirada", endereco: "entrega no endereço", unidade: "entrega no local" };
+  const NOMES_FORMA = { retirada: textoRetirada(settings).toLowerCase(), endereco: "entrega no endereço", unidade: "entrega no local" };
   const formasComMinimo = modosMinimo(settings)
     .filter((m) => (m === "retirada" ? settings?.entrega_retirada !== false : m === "endereco" ? settings?.entrega_endereco : settings?.entrega_unidade))
     .map((m) => NOMES_FORMA[m]);
@@ -199,7 +199,8 @@ export default function ClientePage() {
       const nome = u?.nome || "";
       base = [nome, unidadeSetor.trim() && `Setor: ${unidadeSetor.trim()}`].filter(Boolean).join(" · ");
     } else {
-      base = "Retirada no local";
+      // usa o texto que o dono escolheu (ex: "Retirar na loja A")
+      base = String(settings?.retirada_texto || "").trim() || "Retirada no local";
     }
     return agenda ? `${base} · ${agenda}` : base;
   };
@@ -1004,7 +1005,7 @@ function EntregaSelector(props) {
   const { settings, unidades, modo, setModo } = props;
   // quais modos a loja aceita
   const modos = [];
-  if (settings?.entrega_retirada !== false) modos.push({ id: "retirada", label: "Retirar no local", icon: Store });
+  if (settings?.entrega_retirada !== false) modos.push({ id: "retirada", label: textoRetirada(settings), icon: Store });
   if (settings?.entrega_endereco) modos.push({ id: "endereco", label: "Entrega", icon: Home });
   if (settings?.entrega_unidade) modos.push({ id: "unidade", label: "Unidade", icon: MapPin });
 

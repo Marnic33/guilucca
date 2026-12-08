@@ -443,15 +443,23 @@ export async function saveSettings(patch) {
     .from("settings")
     .update(patch)
     .eq("id", 1);
-  // banco ainda sem as colunas de pedido mínimo (SQL não rodado): salva o resto
-  if (error && /pedido_minimo/i.test(error.message || "")) {
-    const { pedido_minimo, pedido_minimo_modo, pedido_minimo_modos, ...resto } = patch;
+  // banco ainda sem alguma coluna nova (SQL não rodado): salva o resto e avisa
+  if (error && /pedido_minimo|retirada_texto/i.test(error.message || "")) {
+    const { pedido_minimo, pedido_minimo_modo, pedido_minimo_modos, retirada_texto, ...resto } = patch;
     const r = await supabase.from("settings").update(resto).eq("id", 1);
     if (r.error) throw r.error;
-    return { semPedidoMinimo: true };
+    return {
+      semPedidoMinimo: /pedido_minimo/i.test(error.message || "") || undefined,
+      semRetiradaTexto: true,
+    };
   }
   if (error) throw error;
   return {};
+}
+
+/* Texto do botão de retirada (editável no painel). Padrão: "Retirar no local". */
+export function textoRetirada(settings) {
+  return String(settings?.retirada_texto || "").trim() || "Retirar no local";
 }
 
 /* ---------- CATEGORIAS ----------------------------------------------------- */

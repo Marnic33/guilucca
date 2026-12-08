@@ -1592,6 +1592,8 @@ function Aparencia({ data, reload }) {
   const [pixNome, setPixNome] = useState(s.pix_nome || "");
   const [somentePix, setSomentePix] = useState(!!s.somente_pix);
   const [entRetirada, setEntRetirada] = useState(s.entrega_retirada !== false);
+  const [retiradaTexto, setRetiradaTexto] = useState(s.retirada_texto || "");
+  const [avisoRetiradaSql, setAvisoRetiradaSql] = useState(false);
   const [entEndereco, setEntEndereco] = useState(!!s.entrega_endereco);
   const [entUnidade, setEntUnidade] = useState(!!s.entrega_unidade);
   const [pedidoMinimo, setPedidoMinimo] = useState(Number(s.pedido_minimo) > 0 ? String(s.pedido_minimo).replace(".", ",") : "");
@@ -1663,6 +1665,7 @@ function Aparencia({ data, reload }) {
         pix_chave: pixChave, pix_nome: pixNome,
         somente_pix: somentePix,
         entrega_retirada: entRetirada,
+        retirada_texto: retiradaTexto.trim(),
         entrega_endereco: entEndereco,
         entrega_unidade: entUnidade,
         pedido_minimo: Math.max(0, Number(String(pedidoMinimo).replace(/\./g, "").replace(",", ".")) || 0),
@@ -1674,6 +1677,7 @@ function Aparencia({ data, reload }) {
       });
       // o banco ainda não tem as colunas do pedido mínimo: avisa em vez de "sumir" o valor
       setAvisoMinimoSql(!!(r && r.semPedidoMinimo));
+      setAvisoRetiradaSql(!!(r && r.semRetiradaTexto));
       setOk(true);
       setTimeout(() => setOk(false), 2500);
       reload();
@@ -1913,6 +1917,20 @@ function Aparencia({ data, reload }) {
         </div>
 
         <ToggleRow titulo="Retirada no local" sub="Cliente retira no ponto de venda (evento, local fixo)." on={entRetirada} onToggle={() => setEntRetirada((v) => !v)} />
+        {entRetirada && (
+          <div className="pl-1 space-y-1.5">
+            <p className="text-xs font-bold text-mut">Texto do botão de retirada</p>
+            <input value={retiradaTexto} maxLength={30} onChange={(e) => setRetiradaTexto(e.target.value)}
+              placeholder="Retirar no local"
+              className="w-full bg-ink rounded-xl px-4 py-3 border border-graph outline-none focus:border-mustard text-sm font-bold" />
+            <p className="text-[11px] text-mut/60">Ex: "Retirar na loja A". Aparece para o cliente e no pedido. Vazio = "Retirar no local".</p>
+            {avisoRetiradaSql && (
+              <p className="text-xs font-bold text-burnt bg-burnt/10 border border-burnt/40 rounded-lg px-3 py-2">
+                O texto da retirada NÃO foi salvo: falta rodar o guilucca-retirada-texto.sql no Supabase. O resto foi salvo.
+              </p>
+            )}
+          </div>
+        )}
         <ToggleRow titulo="Endereço de entrega" sub="Cliente informa rua, bairro, CEP e complemento." on={entEndereco} onToggle={() => setEntEndereco((v) => !v)} />
         <ToggleRow titulo="Escolher unidade / fábrica" sub="Cliente seleciona de uma lista e informa o setor/sala." on={entUnidade} onToggle={() => setEntUnidade((v) => !v)} />
 
