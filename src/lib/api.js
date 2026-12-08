@@ -444,8 +444,9 @@ export async function saveSettings(patch) {
     .update(patch)
     .eq("id", 1);
   // banco ainda sem alguma coluna nova (SQL não rodado): salva o resto e avisa
-  if (error && /pedido_minimo|retirada_texto/i.test(error.message || "")) {
-    const { pedido_minimo, pedido_minimo_modo, pedido_minimo_modos, retirada_texto, ...resto } = patch;
+  if (error && /pedido_minimo|retirada_texto|retirada_titulo|unidade_texto|entrega_titulo/i.test(error.message || "")) {
+    const { pedido_minimo, pedido_minimo_modo, pedido_minimo_modos,
+      retirada_texto, retirada_titulo, unidade_texto, entrega_titulo, ...resto } = patch;
     const r = await supabase.from("settings").update(resto).eq("id", 1);
     if (r.error) throw r.error;
     return {
@@ -457,9 +458,16 @@ export async function saveSettings(patch) {
   return {};
 }
 
-/* Texto do botão de retirada (editável no painel). Padrão: "Retirar no local". */
-export function textoRetirada(settings) {
-  return String(settings?.retirada_texto || "").trim() || "Retirar no local";
+/* Textos editáveis do "Onde entregar" (vazio = texto padrão) */
+const txt = (v, padrao) => String(v || "").trim() || padrao;
+export const textoRetirada = (s) => txt(s?.retirada_titulo, "Retirar no local");   // título do botão
+export const detalheRetirada = (s) => String(s?.retirada_texto || "").trim();       // endereço/detalhe (opcional)
+export const textoUnidade = (s) => txt(s?.unidade_texto, "Unidade");
+export const tituloEntrega = (s) => txt(s?.entrega_titulo, "Onde entregar");
+/* Como a retirada aparece no pedido: "Retirar no local: Rua X, 123" */
+export function retiradaNoPedido(s) {
+  const d = detalheRetirada(s);
+  return d ? `${textoRetirada(s)}: ${d}` : "Retirada no local";
 }
 
 /* ---------- CATEGORIAS ----------------------------------------------------- */

@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import {
   listBurgers, getBatchConfig, listOrders, createOrder,
-  totalLanchesPedidos, brl, faltaParaMinimo, valorMinimoAplicavel, modosMinimo, minimoEmTodasAsFormas, textoRetirada, getSettings, listIngredients, listUnidades,
+  totalLanchesPedidos, brl, faltaParaMinimo, valorMinimoAplicavel, modosMinimo, minimoEmTodasAsFormas, textoRetirada, detalheRetirada, textoUnidade, tituloEntrega, retiradaNoPedido, getSettings, listIngredients, listUnidades,
   quantidadePedidaPorLanche, estoqueRestante, listCategorias,
 } from "../lib/api";
 import { Brand, Spinner, CenterMessage } from "./ui";
@@ -199,8 +199,8 @@ export default function ClientePage() {
       const nome = u?.nome || "";
       base = [nome, unidadeSetor.trim() && `Setor: ${unidadeSetor.trim()}`].filter(Boolean).join(" · ");
     } else {
-      // usa o texto que o dono escolheu (ex: "Retirar na loja A")
-      base = String(settings?.retirada_texto || "").trim() || "Retirada no local";
+      // título + endereço que o dono escolheu (ex: "Retirar no local: Rua X, 123")
+      base = retiradaNoPedido(settings);
     }
     return agenda ? `${base} · ${agenda}` : base;
   };
@@ -1005,9 +1005,9 @@ function EntregaSelector(props) {
   const { settings, unidades, modo, setModo } = props;
   // quais modos a loja aceita
   const modos = [];
-  if (settings?.entrega_retirada !== false) modos.push({ id: "retirada", label: textoRetirada(settings), icon: Store });
+  if (settings?.entrega_retirada !== false) modos.push({ id: "retirada", label: textoRetirada(settings), detalhe: detalheRetirada(settings), icon: Store });
   if (settings?.entrega_endereco) modos.push({ id: "endereco", label: "Entrega", icon: Home });
-  if (settings?.entrega_unidade) modos.push({ id: "unidade", label: "Unidade", icon: MapPin });
+  if (settings?.entrega_unidade) modos.push({ id: "unidade", label: textoUnidade(settings), icon: MapPin });
 
   const horarios = settings?.horarios_retirada || [];
   const datas = settings?.datas_disponiveis || [];
@@ -1020,7 +1020,7 @@ function EntregaSelector(props) {
   return (
     <div className="space-y-2">
       <p className="text-xs font-bold text-mut uppercase tracking-wide flex items-center gap-1.5">
-        <MapPin size={14} /> Onde entregar
+        <MapPin size={14} /> {tituloEntrega(settings)}
       </p>
 
       {modos.length > 1 && (
@@ -1034,11 +1034,19 @@ function EntregaSelector(props) {
                   ativo ? "bg-mustard text-ink border-transparent" : "bg-ink border-graph text-mut"
                 }`}>
                 <Icon size={16} />
-                <span className="text-xs font-bold">{m.label}</span>
+                <span className="text-xs font-bold leading-tight px-1 text-center">{m.label}</span>
+                {m.detalhe && (
+                  <span className={`text-[10px] leading-tight px-1.5 text-center ${ativo ? "text-ink/75" : "text-mut/80"}`}>{m.detalhe}</span>
+                )}
               </button>
             );
           })}
         </div>
+      )}
+
+      {/* só retirada (sem botões): mostra o endereço de retirada */}
+      {modos.length <= 1 && modo === "retirada" && detalheRetirada(settings) && (
+        <p className="text-sm text-cream flex items-center gap-1.5"><Store size={14} className="text-mustard" /> {textoRetirada(settings)}: {detalheRetirada(settings)}</p>
       )}
 
       {/* Campos específicos de endereço/unidade */}

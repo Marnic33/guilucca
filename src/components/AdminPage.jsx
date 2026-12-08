@@ -1593,6 +1593,9 @@ function Aparencia({ data, reload }) {
   const [somentePix, setSomentePix] = useState(!!s.somente_pix);
   const [entRetirada, setEntRetirada] = useState(s.entrega_retirada !== false);
   const [retiradaTexto, setRetiradaTexto] = useState(s.retirada_texto || "");
+  const [retiradaTitulo, setRetiradaTitulo] = useState(s.retirada_titulo || "");
+  const [unidadeTexto, setUnidadeTexto] = useState(s.unidade_texto || "");
+  const [entregaTitulo, setEntregaTitulo] = useState(s.entrega_titulo || "");
   const [avisoRetiradaSql, setAvisoRetiradaSql] = useState(false);
   const [entEndereco, setEntEndereco] = useState(!!s.entrega_endereco);
   const [entUnidade, setEntUnidade] = useState(!!s.entrega_unidade);
@@ -1666,6 +1669,9 @@ function Aparencia({ data, reload }) {
         somente_pix: somentePix,
         entrega_retirada: entRetirada,
         retirada_texto: retiradaTexto.trim(),
+        retirada_titulo: retiradaTitulo.trim(),
+        unidade_texto: unidadeTexto.trim(),
+        entrega_titulo: entregaTitulo.trim(),
         entrega_endereco: entEndereco,
         entrega_unidade: entUnidade,
         pedido_minimo: Math.max(0, Number(String(pedidoMinimo).replace(/\./g, "").replace(",", ".")) || 0),
@@ -1916,23 +1922,38 @@ function Aparencia({ data, reload }) {
           <p className="text-[11px] text-mut/60">As datas e horários valem para retirada e entrega. Salvam com o botão "Salvar alterações".</p>
         </div>
 
+        <div className="space-y-1.5">
+          <p className="text-xs font-bold text-mut">Título da seção (o cliente vê acima dos botões)</p>
+          <input value={entregaTitulo} maxLength={30} onChange={(e) => setEntregaTitulo(e.target.value)}
+            placeholder="Onde entregar" className={campoTextoCls} />
+        </div>
+        {avisoRetiradaSql && (
+          <p className="text-xs font-bold text-burnt bg-burnt/10 border border-burnt/40 rounded-lg px-3 py-2">
+            Os textos de entrega NÃO foram salvos: falta rodar o guilucca-textos-entrega.sql no Supabase. O resto foi salvo.
+          </p>
+        )}
+
         <ToggleRow titulo="Retirada no local" sub="Cliente retira no ponto de venda (evento, local fixo)." on={entRetirada} onToggle={() => setEntRetirada((v) => !v)} />
         {entRetirada && (
           <div className="pl-1 space-y-1.5">
-            <p className="text-xs font-bold text-mut">Texto do botão de retirada</p>
-            <input value={retiradaTexto} maxLength={30} onChange={(e) => setRetiradaTexto(e.target.value)}
-              placeholder="Retirar no local"
-              className="w-full bg-ink rounded-xl px-4 py-3 border border-graph outline-none focus:border-mustard text-sm font-bold" />
-            <p className="text-[11px] text-mut/60">Ex: "Retirar na loja A". Aparece para o cliente e no pedido. Vazio = "Retirar no local".</p>
-            {avisoRetiradaSql && (
-              <p className="text-xs font-bold text-burnt bg-burnt/10 border border-burnt/40 rounded-lg px-3 py-2">
-                O texto da retirada NÃO foi salvo: falta rodar o guilucca-retirada-texto.sql no Supabase. O resto foi salvo.
-              </p>
-            )}
+            <p className="text-xs font-bold text-mut">Nome do botão</p>
+            <input value={retiradaTitulo} maxLength={25} onChange={(e) => setRetiradaTitulo(e.target.value)}
+              placeholder="Retirar no local" className={campoTextoCls} />
+            <p className="text-xs font-bold text-mut pt-1">Endereço ou detalhe (opcional, aparece embaixo do nome)</p>
+            <input value={retiradaTexto} maxLength={50} onChange={(e) => setRetiradaTexto(e.target.value)}
+              placeholder="Ex: Rua Cônego Luís Catelli, 123" className={campoTextoCls} />
           </div>
         )}
         <ToggleRow titulo="Endereço de entrega" sub="Cliente informa rua, bairro, CEP e complemento." on={entEndereco} onToggle={() => setEntEndereco((v) => !v)} />
         <ToggleRow titulo="Escolher unidade / fábrica" sub="Cliente seleciona de uma lista e informa o setor/sala." on={entUnidade} onToggle={() => setEntUnidade((v) => !v)} />
+        {entUnidade && (
+          <div className="pl-1 space-y-1.5">
+            <p className="text-xs font-bold text-mut">Nome do botão</p>
+            <input value={unidadeTexto} maxLength={25} onChange={(e) => setUnidadeTexto(e.target.value)}
+              placeholder="Unidade" className={campoTextoCls} />
+            <p className="text-[11px] text-mut/60">Ex: "Entrega na Scania". Vazio = "Unidade".</p>
+          </div>
+        )}
 
         {/* Pedido mínimo */}
         <div className="border-t border-graph pt-4 space-y-3">
@@ -2776,6 +2797,8 @@ function AnuncioForm({ inicial, onCancel, onSaved, marcaLoja = "" }) {
   );
 }
 
+
+const campoTextoCls = "w-full bg-ink rounded-xl px-4 py-3 border border-graph outline-none focus:border-mustard text-sm font-bold";
 
 /* ---------- CUSTOS E LUCRO ------------------------------------------------
    Painel de lucro + cadastro simples de custos:
