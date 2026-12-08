@@ -551,6 +551,7 @@ export async function arquivarLote({ orders, burgers, ingredients }) {
     pagamento_status: o.pagamento_status || "nao_pago",
     criado_em: o.created_at,
     itens: (o.order_items || []).map((it) => ({
+      burger_id: it.burger_id || null,
       nome: it.nome_lanche,
       qtd: it.qtd,
       preco_unit: Number(it.preco_unit),
@@ -814,3 +815,157 @@ export function linkAnuncio(a) {
   return `https://wa.me/${tel}` + (msg ? `?text=${encodeURIComponent(msg)}` : "");
 }
 
+
+/* ============================================================================
+   CUSTOS E LUCRO
+   ========================================================================== */
+export async function setIngredienteCusto(id, custo_compra, qtd_compra) {
+  const { error } = await supabase.from("ingredients")
+    .update({ custo_compra: Number(custo_compra) || 0, qtd_compra: Number(qtd_compra) || 0 })
+    .eq("id", id);
+  if (error) throw error;
+}
+export async function setProdutoCustoExtra(id, valor) {
+  const { error } = await supabase.from("burgers")
+    .update({ custo_extra: Number(valor) || 0 }).eq("id", id);
+  if (error) throw error;
+}
+export async function listCustos() {
+  const { data, error } = await supabase.from("custos").select("*").order("created_at");
+  if (error) throw error;
+  return data || [];
+}
+export async function addCusto(nome, valor, tipo = "mensal") {
+  const { error } = await supabase.from("custos")
+    .insert({ nome: nome.trim(), valor: Number(valor) || 0, tipo });
+  if (error) throw error;
+}
+export async function updateCusto(id, campos) {
+  const { error } = await supabase.from("custos").update(campos).eq("id", id);
+  if (error) throw error;
+}
+export async function deleteCusto(id) {
+  const { error } = await supabase.from("custos").delete().eq("id", id);
+  if (error) throw error;
+}
+
+/* "12,50" / "1.234,56" / 12.5 → número */
+export function numeroBR(v) {
+  if (typeof v === "number") return v;
+  const s = String(v || "").trim();
+  if (!s) return 0;
+  if (s.includes(",")) return Number(s.replace(/\./g, "").replace(",", ".")) || 0;
+  if (/^\d{1,3}(\.\d{3})+$/.test(s)) return Number(s.replace(/\./g, "")) || 0; // "1.000" = mil
+  return Number(s) || 0;
+}
+
+/* custo de 1 unidade de medida do insumo (ex: R$ por grama) */
+export function custoUnitarioInsumo(i) {
+  const c = Number(i?.custo_compra) || 0, q = Number(i?.qtd_compra) || 0;
+  return c > 0 && q > 0 ? c / q : 0;
+}
+
+/* Custo de 1 unidade do produto = ficha técnica × custo dos insumos + embalagem/extras.
+   completo=false quando falta preço de algum insumo (o lucro aparece maior que o real). */
+export function custoDoProduto(burger, ingredients) {
+  const ingMap = Object.fromEntries((ingredients || []).map((i) => [i.id, i]));
+  let insumos = 0, faltando = [];
+  for (const f of burger?.ficha || []) {
+    const ing = ingMap[f.ingredienteId];
+    if (!ing) continue;
+    const cu = custoUnitarioInsumo(ing);
+    if (cu <= 0) faltando.push(ing.nome);
+    insumos += cu * (Number(f.qtd) || 0);
+  }
+  const extra = Number(burger?.custo_extra) || 0;
+  const temAlgo = (burger?.ficha || []).length > 0 || extra > 0;
+  return { insumos, extra, total: insumos + extra, faltando, completo: temAlgo && faltando.length === 0 };
+}
+
+/* Junta pedidos ativos + pedidos dos lotes arquivados, só com pagamento confirmado.
+   → [{ data: Date, total, itens: [{ burgerId, nome, qtd, preco }] }] */
+export function vendasPagas(orders, lotes) {
+  const out = [];
+  for (const o of orders || []) {
+    if (o.pagamento_status !== "pago" || !pedidoConta(o)) continue;
+    out.push({
+      data: new Date(o.created_at), total: Number(o.total) || 0,
+      itens: (o.order_items || []).map((it) => ({
+        burgerId: it.burger_id, nome: it.nome_lanche, qtd: Number(it.qtd) || 0, preco: Number(it.preco_unit) || 0,
+      })),
+    });
+  }
+  for (const l of lotes || []) {
+    for (const p of l?.resumo?.pedidos || []) {
+      if (p.pagamento_status !== "pago" || p.status === "recusado" || p.status === "pendente") continue;
+      out.push({
+        data: new Date(p.criado_em || l.arquivado_em), total: Number(p.total) || 0,
+        itens: (p.itens || []).map((it) => ({
+          burgerId: it.burger_id || null, nome: it.nome, qtd: Number(it.qtd) || 0, preco: Number(it.preco_unit) || 0,
+        })),
+      });
+    }
+  }
+  return out;
+}
+
+/* Períodos do painel de lucro: [início, fim) e quantos meses de custo fixo entram */
+export function periodoLucro(id, hoje = new Date()) {
+  const y = hoje.getFullYear(), m = hoje.getMonth();
+  if (id === "mes_passado") return { inicio: new Date(y, m - 1, 1), fim: new Date(y, m, 1), meses: 1 };
+  if (id === "30d") { const i = new Date(hoje); i.setDate(i.getDate() - 30); return { inicio: i, fim: new Date(8640000000000000), meses: 1 }; }
+  if (id === "ano") return { inicio: new Date(y, 0, 1), fim: new Date(y + 1, 0, 1), meses: m + 1 };
+  return { inicio: new Date(y, m, 1), fim: new Date(y, m + 1, 1), meses: 1 }; // mês atual
+}
+
+/* Motor do painel: faturamento, custo dos produtos, custos fixos, lucro e ranking */
+export function calcLucro({ orders, lotes, burgers, ingredients, custos, periodo = "mes", hoje = new Date() }) {
+  const { inicio, fim, meses } = periodoLucro(periodo, hoje);
+  const vendas = vendasPagas(orders, lotes).filter((v) => v.data >= inicio && v.data < fim);
+  const porId = Object.fromEntries((burgers || []).map((b) => [b.id, b]));
+  const porNome = Object.fromEntries((burgers || []).map((b) => [String(b.nome).trim().toLowerCase(), b]));
+  const custoCache = {};
+  const custoDe = (b) => (custoCache[b.id] ||= custoDoProduto(b, ingredients));
+
+  const prod = {};
+  let faturamento = 0, cmv = 0;
+  for (const v of vendas) {
+    faturamento += v.total;
+    for (const it of v.itens) {
+      const b = (it.burgerId && porId[it.burgerId]) || porNome[String(it.nome || "").trim().toLowerCase()];
+      const chave = b ? b.id : "nome:" + it.nome;
+      const c = b ? custoDe(b) : { total: 0, completo: false };
+      const p = (prod[chave] ||= { id: chave, nome: b ? b.nome : it.nome, emoji: b?.emoji || "", qtd: 0, receita: 0, custo: 0, completo: c.completo, custoUnit: c.total, existe: !!b });
+      p.qtd += it.qtd;
+      p.receita += it.qtd * it.preco;
+      p.custo += it.qtd * c.total;
+      cmv += it.qtd * c.total;
+    }
+  }
+  const produtos = Object.values(prod).map((p) => ({
+    ...p,
+    lucro: p.receita - p.custo,
+    margem: p.receita > 0 ? (p.receita - p.custo) / p.receita : 0,
+    precoMedio: p.qtd > 0 ? p.receita / p.qtd : 0,
+  }));
+
+  const mensal = (custos || []).filter((c) => c.tipo !== "pedido").reduce((s, c) => s + (Number(c.valor) || 0), 0);
+  const porPedido = (custos || []).filter((c) => c.tipo === "pedido").reduce((s, c) => s + (Number(c.valor) || 0), 0);
+  const fixos = mensal * meses;
+  const custoPedidos = porPedido * vendas.length;
+  const lucroBruto = faturamento - cmv - custoPedidos;
+  const lucroLiquido = lucroBruto - fixos;
+  const margemContribuicao = faturamento > 0 ? lucroBruto / faturamento : 0;
+  return {
+    periodo, inicio, fim, meses,
+    pedidos: vendas.length, itens: produtos.reduce((s, p) => s + p.qtd, 0),
+    faturamento, cmv, custoPedidos, lucroBruto, fixos, mensal, porPedido, lucroLiquido,
+    margemBruta: margemContribuicao,
+    margemLiquida: faturamento > 0 ? lucroLiquido / faturamento : 0,
+    ticketMedio: vendas.length ? faturamento / vendas.length : 0,
+    // faturamento necessário para pagar os custos fixos do período
+    equilibrio: margemContribuicao > 0 ? fixos / margemContribuicao : null,
+    produtos,
+    semCusto: produtos.filter((p) => !p.completo).length,
+  };
+}

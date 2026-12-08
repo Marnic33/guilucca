@@ -22,6 +22,8 @@ import {
   listUnidades, addUnidade, deleteUnidade,
   calcShoppingList, calcBurgerCounts, totalLanchesPedidos, brl,
   modosMinimo, MODOS_MINIMO,
+  calcLucro, custoDoProduto, custoUnitarioInsumo, numeroBR, vendasPagas,
+  setIngredienteCusto, setProdutoCustoExtra, listCustos, addCusto, updateCusto, deleteCusto,
   listAnuncios, saveAnuncio, setAnuncioCampos, deleteAnuncio, uploadImagemAnuncio, linkAnuncio,
 } from "../lib/api";
 import { Brand, Spinner, StatusBadge } from "./ui";
@@ -41,15 +43,16 @@ export default function AdminPage() {
 
   const reload = useCallback(async () => {
     try {
-      const [ingredients, burgers, orders, config, settings, lotes, unidades, categorias, anuncios] = await Promise.all([
+      const [ingredients, burgers, orders, config, settings, lotes, unidades, categorias, anuncios, custos] = await Promise.all([
         listIngredients(), listBurgers(), listOrders(), getBatchConfig(),
         getSettings().catch(() => null),
         listLotes().catch(() => []),
         listUnidades().catch(() => []),
         listCategorias().catch(() => []),
         listAnuncios().catch(() => null), // null = tabela ainda não criada
+        listCustos().catch(() => null), // null = SQL de custos ainda não rodado
       ]);
-      setData({ ingredients, burgers, orders, config, settings, lotes, unidades, categorias, anuncios });
+      setData({ ingredients, burgers, orders, config, settings, lotes, unidades, categorias, anuncios, custos });
       setErro("");
     } catch (e) {
       setErro(
@@ -102,6 +105,7 @@ export default function AdminPage() {
     { id: "pedidos", label: "Pedidos", icon: <Bell size={18} />, badge: pendentesAprovacao },
     { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} /> },
     { id: "faturamento", label: "Faturamento", icon: <TrendingUp size={18} /> },
+    { id: "lucro", label: "Custos e Lucro", icon: <Wallet size={18} /> },
     { id: "cozinha", label: "Cozinha", icon: <Truck size={18} /> },
     { id: "compras", label: "Compras", icon: <Boxes size={18} /> },
     { id: "cadastro", label: "Ficha Técnica", icon: <ClipboardList size={18} /> },
@@ -149,6 +153,7 @@ export default function AdminPage() {
         {tab === "pedidos" && <Aprovacao data={data} reload={reload} />}
         {tab === "dashboard" && <Dashboard data={data} reload={reload} />}
         {tab === "faturamento" && <Faturamento data={data} />}
+        {tab === "lucro" && <CustosLucro data={data} reload={reload} />}
         {tab === "cozinha" && <Cozinha data={data} reload={reload} />}
         {tab === "compras" && <Compras data={data} />}
         {tab === "cadastro" && <Cadastro data={data} reload={reload} />}
@@ -929,10 +934,8 @@ function Ticket({ order, settings, baixarUnidade, reabrir, mudarPagamento, exclu
 
 /* ---------- FATURAMENTO --------------------------------------------------- */
 function Faturamento({ data }) {
-  const { orders } = data;
-
-  // só pedidos com pagamento confirmado
-  const pagos = orders.filter((o) => o.pagamento_status === "pago");
+  // só pedidos com pagamento confirmado — ativos + lotes já arquivados
+  const pagos = vendasPagas(data.orders, data.lotes).map((v) => ({ created_at: v.data, total: v.total }));
 
   const hoje = new Date();
   const mesAtual = hoje.getMonth();
@@ -2755,3 +2758,374 @@ function AnuncioForm({ inicial, onCancel, onSaved, marcaLoja = "" }) {
   );
 }
 
+
+/* ---------- CUSTOS E LUCRO ------------------------------------------------
+   Painel de lucro + cadastro simples de custos:
+   insumos (preço de compra), produtos (embalagem/extras), custos fixos e por pedido. */
+const PERIODOS_LUCRO = [
+  { id: "mes", label: "Este mês" },
+  { id: "mes_passado", label: "Mês passado" },
+  { id: "30d", label: "30 dias" },
+  { id: "ano", label: "Ano" },
+];
+const pct = (v) => `${Math.round((v || 0) * 100)}%`;
+const corMargem = (m) => (m >= 0.5 ? "text-[#7BC96F]" : m >= 0.3 ? "text-mustard" : "text-burnt");
+const paraCampo = (n) => {
+  const v = Number(n) || 0;
+  if (v <= 0) return "";
+  return Number.isInteger(v) ? String(v) : v.toFixed(2).replace(".", ",");
+};
+
+function CustosLucro({ data, reload }) {
+  const [sub, setSub] = useState("painel");
+  if (data.custos === null) {
+    return (
+      <div className="bg-coal rounded-2xl border border-burnt/50 p-6 space-y-2">
+        <h2 className="font-black text-xl">Custos e Lucro</h2>
+        <p className="text-mut text-sm">
+          Para usar esta aba, rode o arquivo <b className="text-cream">guilucca-migracao-custos.sql</b> no SQL Editor do Supabase e recarregue a página.
+        </p>
+      </div>
+    );
+  }
+  const subs = [
+    { id: "painel", label: "Painel" },
+    { id: "insumos", label: "Insumos" },
+    { id: "produtos", label: "Produtos" },
+    { id: "fixos", label: "Custos gerais" },
+  ];
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="font-black text-2xl">Custos e Lucro</h2>
+        <p className="text-sm text-mut mt-1">Quanto sobra de verdade depois dos custos. Só conta pedidos com pagamento confirmado.</p>
+      </div>
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {subs.map((s) => (
+          <button key={s.id} onClick={() => setSub(s.id)}
+            className={`px-4 py-2 rounded-xl text-sm font-bold whitespace-nowrap transition ${sub === s.id ? "bg-mustard text-ink" : "bg-coal border border-graph text-mut hover:text-cream"}`}>
+            {s.label}
+          </button>
+        ))}
+      </div>
+      {sub === "painel" && <LucroPainel data={data} irPara={setSub} />}
+      {sub === "insumos" && <CustoInsumos data={data} reload={reload} />}
+      {sub === "produtos" && <CustoProdutos data={data} reload={reload} />}
+      {sub === "fixos" && <CustosGerais data={data} reload={reload} />}
+    </div>
+  );
+}
+
+function LucroPainel({ data, irPara }) {
+  const [periodo, setPeriodo] = useState("mes");
+  const r = useMemo(() => calcLucro({
+    orders: data.orders, lotes: data.lotes, burgers: data.burgers,
+    ingredients: data.ingredients, custos: data.custos || [], periodo,
+  }), [data, periodo]);
+
+  const top = (arr, campo, n = 5) => [...arr].filter((p) => p.qtd > 0).sort((a, b) => b[campo] - a[campo]).slice(0, n);
+  const maisVendidos = top(r.produtos, "qtd");
+  // lucro/margem só de produtos com custo completo (senão o ranking engana)
+  const maisLucro = top(r.produtos.filter((p) => p.completo), "lucro");
+  const melhorMargem = top(r.produtos.filter((p) => p.completo), "margem");
+  const progresso = r.equilibrio ? Math.min(100, Math.round((r.faturamento / r.equilibrio) * 100)) : 0;
+  const positivo = r.lucroLiquido >= 0;
+
+  const Kpi = ({ titulo, valor, sub, cor = "text-cream" }) => (
+    <div className="bg-coal rounded-2xl border border-graph p-4">
+      <p className="text-[11px] font-bold text-mut uppercase tracking-wide">{titulo}</p>
+      <p className={`text-xl font-black mt-1 ${cor}`}>{valor}</p>
+      {sub && <p className="text-[11px] text-mut mt-0.5">{sub}</p>}
+    </div>
+  );
+  const Ranking = ({ titulo, itens, valor }) => (
+    <div className="bg-coal rounded-2xl border border-graph p-4">
+      <p className="font-black mb-3">{titulo}</p>
+      {itens.length === 0 ? <p className="text-sm text-mut">Sem vendas no período.</p> : (
+        <ol className="space-y-2">
+          {itens.map((p, i) => (
+            <li key={p.id} className="flex items-center gap-2 text-sm">
+              <span className={`w-6 h-6 rounded-full grid place-items-center text-xs font-black shrink-0 ${i === 0 ? "bg-mustard text-ink" : "bg-graph text-mut"}`}>{i + 1}</span>
+              <span className="flex-1 truncate font-bold">{p.nome}</span>
+              <span className="font-black text-mustard shrink-0">{valor(p)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="space-y-5">
+      <div className="flex gap-2 flex-wrap">
+        {PERIODOS_LUCRO.map((p) => (
+          <button key={p.id} onClick={() => setPeriodo(p.id)}
+            className={`px-3 py-1.5 rounded-lg text-sm font-bold border transition ${periodo === p.id ? "bg-mustard/15 border-mustard text-mustard" : "bg-ink border-graph text-mut"}`}>
+            {p.label}
+          </button>
+        ))}
+      </div>
+
+      {r.semCusto > 0 && (
+        <button onClick={() => irPara("insumos")}
+          className="w-full text-left bg-burnt/10 border border-burnt/50 rounded-xl px-4 py-3">
+          <p className="text-sm font-black text-[#F2A37E]">⚠️ {r.semCusto} produto(s) vendido(s) sem custo completo</p>
+          <p className="text-xs text-mut mt-0.5">O lucro deles aparece maior do que é. Toque aqui para preencher o preço dos insumos.</p>
+        </button>
+      )}
+
+      {/* Resultado principal */}
+      <div className={`rounded-2xl border p-5 ${positivo ? "bg-[#7BC96F]/10 border-[#7BC96F]/40" : "bg-burnt/10 border-burnt/50"}`}>
+        <p className="text-xs font-bold text-mut uppercase tracking-wide">Lucro líquido</p>
+        <p className={`text-4xl font-black mt-1 ${positivo ? "text-[#7BC96F]" : "text-burnt"}`}>{brl(r.lucroLiquido)}</p>
+        <p className="text-sm text-mut mt-1">
+          {r.faturamento > 0 ? `${pct(r.margemLiquida)} do faturamento · ` : ""}{r.pedidos} pedido(s) pago(s) · {r.itens} item(ns)
+        </p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <Kpi titulo="Faturamento" valor={brl(r.faturamento)} sub={`Ticket médio ${brl(r.ticketMedio)}`} cor="text-mustard" />
+        <Kpi titulo="Custo dos produtos" valor={brl(r.cmv + r.custoPedidos)} sub={r.custoPedidos > 0 ? `inclui ${brl(r.custoPedidos)} por pedido` : "insumos + embalagens"} />
+        <Kpi titulo="Lucro bruto" valor={brl(r.lucroBruto)} sub={`margem ${pct(r.margemBruta)}`} cor={corMargem(r.margemBruta)} />
+        <Kpi titulo="Custos fixos" valor={brl(r.fixos)} sub={r.meses > 1 ? `${brl(r.mensal)}/mês × ${r.meses}` : "gás, energia, etc."} />
+      </div>
+
+      {/* Ponto de equilíbrio */}
+      {r.fixos > 0 && (
+        <div className="bg-coal rounded-2xl border border-graph p-4 space-y-2">
+          <div className="flex justify-between gap-3 text-sm">
+            <span className="font-bold">Para pagar os custos fixos</span>
+            <span className="font-black text-mustard">{r.equilibrio ? brl(r.equilibrio) : "—"}</span>
+          </div>
+          <div className="h-2.5 rounded-full bg-ink overflow-hidden">
+            <div className={`h-full ${progresso >= 100 ? "bg-[#7BC96F]" : "bg-gradient-to-r from-mustard to-burnt"}`} style={{ width: `${progresso}%` }} />
+          </div>
+          <p className="text-xs text-mut">
+            {r.equilibrio
+              ? progresso >= 100
+                ? "Custos fixos pagos. Daqui pra frente, o lucro bruto vira lucro de verdade."
+                : `Faltam ${brl(r.equilibrio - r.faturamento)} de faturamento (${progresso}% do caminho).`
+              : "Sem vendas no período para calcular."}
+          </p>
+        </div>
+      )}
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Ranking titulo="🔥 Mais pedidos" itens={maisVendidos} valor={(p) => `${p.qtd} un`} />
+        <Ranking titulo="💰 Mais lucro (total)" itens={maisLucro} valor={(p) => brl(p.lucro)} />
+        <Ranking titulo="📈 Melhor margem" itens={melhorMargem} valor={(p) => pct(p.margem)} />
+      </div>
+
+      {/* Tabela por produto */}
+      {r.produtos.length > 0 && (
+        <div className="bg-coal rounded-2xl border border-graph overflow-hidden">
+          <p className="font-black px-4 pt-4 pb-2">Por produto</p>
+          <div className="divide-y divide-graph">
+            {[...r.produtos].sort((a, b) => b.lucro - a.lucro).map((p) => (
+              <div key={p.id} className="px-4 py-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-bold truncate">{p.nome}{!p.existe && <span className="text-[10px] text-mut ml-1">(excluído)</span>}</p>
+                  <p className={`font-black shrink-0 ${p.completo ? corMargem(p.margem) : "text-mut"}`}>{p.completo ? brl(p.lucro) : "?"}</p>
+                </div>
+                <p className="text-xs text-mut mt-0.5">
+                  {p.qtd} vendido(s) · preço {brl(p.precoMedio)} · custo {p.completo ? brl(p.custoUnit) : <span className="text-burnt font-bold">incompleto</span>} {p.completo && <> · margem <b className={corMargem(p.margem)}>{pct(p.margem)}</b></>}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      <p className="text-[11px] text-mut/70">
+        O custo usa os preços de compra cadastrados hoje. Se o preço de um insumo mudar, atualize em "Insumos" e o painel recalcula.
+      </p>
+    </div>
+  );
+}
+
+/* Preço de compra de cada insumo: "paguei R$ X por Y unidades" */
+function CustoInsumos({ data, reload }) {
+  const ingredients = [...(data.ingredients || [])].sort((a, b) => String(a.nome).localeCompare(String(b.nome)));
+  const usados = new Set((data.burgers || []).flatMap((b) => (b.ficha || []).map((f) => f.ingredienteId)));
+  if (ingredients.length === 0) {
+    return <p className="text-mut bg-coal rounded-2xl border border-graph p-5">Nenhum insumo cadastrado. Cadastre em Ficha Técnica → Ingredientes.</p>;
+  }
+  const semPreco = ingredients.filter((i) => usados.has(i.id) && custoUnitarioInsumo(i) <= 0).length;
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-mut">
+        Coloque quanto você paga na compra. Ex: <b className="text-cream">R$ 32,00 por 1000 g</b> de calabresa, ou <b className="text-cream">R$ 18,00 por 10 un</b> de pão. O sistema calcula o custo de cada produto pela ficha técnica.
+      </p>
+      {semPreco > 0 && <p className="text-xs font-bold text-burnt">{semPreco} insumo(s) usados nos produtos ainda sem preço.</p>}
+      {ingredients.map((i) => <LinhaInsumo key={i.id} ing={i} usado={usados.has(i.id)} reload={reload} />)}
+    </div>
+  );
+}
+
+function LinhaInsumo({ ing, usado, reload }) {
+  const [custo, setCusto] = useState(paraCampo(ing.custo_compra));
+  const [qtd, setQtd] = useState(paraCampo(ing.qtd_compra));
+  const [estado, setEstado] = useState(""); // "", "salvando", "ok", "erro"
+  const mudou = numeroBR(custo) !== (Number(ing.custo_compra) || 0) || numeroBR(qtd) !== (Number(ing.qtd_compra) || 0);
+  const unit = numeroBR(custo) > 0 && numeroBR(qtd) > 0 ? numeroBR(custo) / numeroBR(qtd) : 0;
+  const salvar = async () => {
+    setEstado("salvando");
+    try { await setIngredienteCusto(ing.id, numeroBR(custo), numeroBR(qtd)); setEstado("ok"); reload(); }
+    catch (_) { setEstado("erro"); }
+  };
+  const fmtUnit = (v) => (v >= 0.1 ? brl(v) : `R$ ${v.toFixed(4).replace(".", ",")}`);
+  return (
+    <div className={`bg-coal rounded-xl border p-3 ${usado && unit <= 0 ? "border-burnt/50" : "border-graph"}`}>
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <p className="font-bold truncate">{ing.nome} {!usado && <span className="text-[10px] text-mut font-normal">(não usado em produtos)</span>}</p>
+        <p className="text-xs text-mut shrink-0">{unit > 0 ? <><b className="text-mustard">{fmtUnit(unit)}</b> / {ing.unidade}</> : "sem preço"}</p>
+      </div>
+      <div className="flex items-center gap-2 text-sm">
+        <span className="text-mut font-bold">R$</span>
+        <input inputMode="decimal" value={custo} onChange={(e) => { setCusto(e.target.value.replace(/[^0-9.,]/g, "")); setEstado(""); }}
+          placeholder="32,00" className="w-24 bg-ink rounded-lg px-3 py-2 border border-graph outline-none focus:border-mustard font-bold" />
+        <span className="text-mut">por</span>
+        <input inputMode="decimal" value={qtd} onChange={(e) => { setQtd(e.target.value.replace(/[^0-9.,]/g, "")); setEstado(""); }}
+          placeholder={ing.unidade === "g" || ing.unidade === "ml" ? "1000" : "1"} className="w-20 bg-ink rounded-lg px-3 py-2 border border-graph outline-none focus:border-mustard font-bold" />
+        <span className="text-mut">{ing.unidade}</span>
+        <button onClick={salvar} disabled={!mudou || estado === "salvando"}
+          className="ml-auto px-3 py-2 rounded-lg bg-mustard text-ink font-black disabled:opacity-30">
+          {estado === "salvando" ? "..." : estado === "ok" && !mudou ? <Check size={16} /> : "Salvar"}
+        </button>
+      </div>
+      {estado === "erro" && <p className="text-xs text-burnt font-bold mt-1">Não salvou. Rodou o SQL de custos?</p>}
+    </div>
+  );
+}
+
+/* Custo de cada produto: insumos (automático) + embalagem/extras (manual) */
+function CustoProdutos({ data, reload }) {
+  const burgers = data.burgers || [];
+  if (burgers.length === 0) return <p className="text-mut">Nenhum produto cadastrado.</p>;
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-mut">O custo dos insumos vem da ficha técnica. Some aqui a <b className="text-cream">embalagem e extras</b> de cada unidade (caixinha, papel, molho em sachê...).</p>
+      {burgers.map((b) => <LinhaProdutoCusto key={b.id} b={b} ingredients={data.ingredients} reload={reload} />)}
+    </div>
+  );
+}
+
+function LinhaProdutoCusto({ b, ingredients, reload }) {
+  const [extra, setExtra] = useState(paraCampo(b.custo_extra));
+  const [estado, setEstado] = useState("");
+  const c = custoDoProduto({ ...b, custo_extra: numeroBR(extra) }, ingredients);
+  const preco = Number(b.preco) || 0;
+  const lucro = preco - c.total;
+  const margem = preco > 0 ? lucro / preco : 0;
+  const mudou = numeroBR(extra) !== (Number(b.custo_extra) || 0);
+  const salvar = async () => {
+    setEstado("salvando");
+    try { await setProdutoCustoExtra(b.id, numeroBR(extra)); setEstado("ok"); reload(); }
+    catch (_) { setEstado("erro"); }
+  };
+  return (
+    <div className="bg-coal rounded-xl border border-graph p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-bold truncate">{b.nome}{!b.ativo && <span className="text-[10px] text-mut ml-1">(inativo)</span>}</p>
+        <p className="text-sm font-black text-mustard shrink-0">{brl(preco)}</p>
+      </div>
+      <div className="grid grid-cols-3 gap-2 text-center text-xs">
+        <div className="bg-ink rounded-lg py-2">
+          <p className="text-mut">Insumos</p>
+          <p className="font-black">{(b.ficha || []).length ? brl(c.insumos) : "—"}</p>
+        </div>
+        <div className="bg-ink rounded-lg py-2">
+          <p className="text-mut">Lucro / un</p>
+          <p className={`font-black ${c.completo ? corMargem(margem) : "text-mut"}`}>{c.completo ? brl(lucro) : "?"}</p>
+        </div>
+        <div className="bg-ink rounded-lg py-2">
+          <p className="text-mut">Margem</p>
+          <p className={`font-black ${c.completo ? corMargem(margem) : "text-mut"}`}>{c.completo ? pct(margem) : "?"}</p>
+        </div>
+      </div>
+      {c.faltando.length > 0 && <p className="text-xs text-burnt font-bold">Falta o preço de: {c.faltando.join(", ")} (aba Insumos)</p>}
+      {(b.ficha || []).length === 0 && <p className="text-xs text-mut">Sem ficha técnica: o custo é só a embalagem/extras.</p>}
+      <div className="flex items-center gap-2 text-sm">
+        <span className="text-mut">Embalagem/extras R$</span>
+        <input inputMode="decimal" value={extra} onChange={(e) => { setExtra(e.target.value.replace(/[^0-9.,]/g, "")); setEstado(""); }}
+          placeholder="0,00" className="w-24 bg-ink rounded-lg px-3 py-2 border border-graph outline-none focus:border-mustard font-bold" />
+        <button onClick={salvar} disabled={!mudou || estado === "salvando"}
+          className="ml-auto px-3 py-2 rounded-lg bg-mustard text-ink font-black disabled:opacity-30">
+          {estado === "salvando" ? "..." : estado === "ok" && !mudou ? <Check size={16} /> : "Salvar"}
+        </button>
+      </div>
+      {estado === "erro" && <p className="text-xs text-burnt font-bold">Não salvou. Rodou o SQL de custos?</p>}
+    </div>
+  );
+}
+
+/* Custos gerais: por mês (gás, energia...) e por pedido (sacola...) */
+function CustosGerais({ data, reload }) {
+  const custos = data.custos || [];
+  const mensais = custos.filter((c) => c.tipo !== "pedido");
+  const porPedido = custos.filter((c) => c.tipo === "pedido");
+  return (
+    <div className="space-y-5">
+      <BlocoCustos titulo="Por mês" sub="Gastos que existem mesmo sem vender: gás, energia, água, aluguel, internet, MEI."
+        tipo="mensal" lista={mensais} sugestoes={["Gás", "Energia", "Água", "Aluguel", "Internet", "MEI / impostos"]} reload={reload} />
+      <BlocoCustos titulo="Por pedido" sub="Gastos que acontecem a cada pedido: sacola, guardanapo, etiqueta."
+        tipo="pedido" lista={porPedido} sugestoes={["Sacola", "Guardanapo", "Etiqueta"]} reload={reload} />
+    </div>
+  );
+}
+
+function BlocoCustos({ titulo, sub, tipo, lista, sugestoes, reload }) {
+  const [nome, setNome] = useState("");
+  const [valor, setValor] = useState("");
+  const [erro, setErro] = useState("");
+  const total = lista.reduce((s, c) => s + (Number(c.valor) || 0), 0);
+  const adicionar = async (n = nome) => {
+    if (!n.trim()) return;
+    setErro("");
+    try { await addCusto(n, numeroBR(valor), tipo); setNome(""); setValor(""); reload(); }
+    catch (_) { setErro("Não salvou. Rodou o SQL de custos?"); }
+  };
+  const nomesExistentes = new Set(lista.map((c) => String(c.nome).toLowerCase()));
+  return (
+    <div className="bg-coal rounded-2xl border border-graph p-4 space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <p className="font-black">{titulo}</p>
+          <p className="text-xs text-mut">{sub}</p>
+        </div>
+        <p className="font-black text-mustard shrink-0">{brl(total)}{tipo === "pedido" ? "/pedido" : "/mês"}</p>
+      </div>
+      {lista.map((c) => <LinhaCusto key={c.id} c={c} reload={reload} />)}
+      <div className="flex gap-2">
+        <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Nome (ex: Gás)"
+          className="flex-1 min-w-0 bg-ink rounded-lg px-3 py-2 border border-graph outline-none focus:border-mustard text-sm" />
+        <input inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value.replace(/[^0-9.,]/g, ""))} placeholder="R$"
+          className="w-24 bg-ink rounded-lg px-3 py-2 border border-graph outline-none focus:border-mustard text-sm font-bold" />
+        <button onClick={() => adicionar()} className="px-3 rounded-lg bg-mustard text-ink font-black"><Plus size={18} /></button>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {sugestoes.filter((s) => !nomesExistentes.has(s.toLowerCase())).map((s) => (
+          <button key={s} onClick={() => setNome(s)} className="px-2.5 py-1 rounded-lg bg-ink border border-graph text-xs font-bold text-mut hover:text-cream">+ {s}</button>
+        ))}
+      </div>
+      {erro && <p className="text-xs text-burnt font-bold">{erro}</p>}
+    </div>
+  );
+}
+
+function LinhaCusto({ c, reload }) {
+  const [valor, setValor] = useState(paraCampo(c.valor));
+  const mudou = numeroBR(valor) !== (Number(c.valor) || 0);
+  return (
+    <div className="flex items-center gap-2 bg-ink rounded-lg px-3 py-2">
+      <span className="flex-1 font-bold text-sm truncate">{c.nome}</span>
+      <span className="text-mut text-sm">R$</span>
+      <input inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value.replace(/[^0-9.,]/g, ""))}
+        className="w-20 bg-coal rounded-lg px-2 py-1.5 border border-graph outline-none focus:border-mustard text-sm font-bold" />
+      {mudou && (
+        <button onClick={async () => { await updateCusto(c.id, { valor: numeroBR(valor) }); reload(); }}
+          className="p-1.5 rounded-lg bg-mustard text-ink"><Check size={15} /></button>
+      )}
+      <button onClick={async () => { await deleteCusto(c.id); reload(); }} className="p-1.5 text-mut hover:text-burnt"><Trash2 size={15} /></button>
+    </div>
+  );
+}
